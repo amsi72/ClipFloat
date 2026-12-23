@@ -11,6 +11,7 @@ data class ClipItem(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val pinned: Boolean = false,
+    val locked: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt
 )
@@ -39,6 +40,7 @@ object ClipboardRepository {
         current: List<ClipItem>,
         rawText: String,
         pinned: Boolean = false,
+        locked: Boolean = false,
         now: Long = System.currentTimeMillis()
     ): List<ClipItem> {
         val normalizedText = rawText.trimEnd()
@@ -50,6 +52,7 @@ object ClipboardRepository {
                 if (item.id == existing.id) {
                     item.copy(
                         pinned = item.pinned || pinned,
+                        locked = item.locked || locked,
                         updatedAt = now
                     )
                 } else {
@@ -60,6 +63,7 @@ object ClipboardRepository {
             current + ClipItem(
                 text = normalizedText,
                 pinned = pinned,
+                locked = locked,
                 createdAt = now,
                 updatedAt = now
             )
@@ -72,6 +76,7 @@ object ClipboardRepository {
         id: String,
         newRawText: String,
         pinned: Boolean? = null,
+        locked: Boolean? = null,
         now: Long = System.currentTimeMillis()
     ): List<ClipItem> {
         val normalizedText = newRawText.trimEnd()
@@ -82,11 +87,13 @@ object ClipboardRepository {
 
         val updatedList = if (duplicateOther != null) {
             val mergedPinned = (pinned ?: target.pinned) || duplicateOther.pinned
+            val mergedLocked = (locked ?: target.locked) || duplicateOther.locked
             current.filterNot { it.id == duplicateOther.id }.map { item ->
                 if (item.id == id) {
                     item.copy(
                         text = normalizedText,
                         pinned = mergedPinned,
+                        locked = mergedLocked,
                         updatedAt = now
                     )
                 } else {
@@ -99,6 +106,7 @@ object ClipboardRepository {
                     item.copy(
                         text = normalizedText,
                         pinned = pinned ?: item.pinned,
+                        locked = locked ?: item.locked,
                         updatedAt = now
                     )
                 } else {
@@ -117,6 +125,21 @@ object ClipboardRepository {
         val updated = current.map { item ->
             if (item.id == id) {
                 item.copy(pinned = !item.pinned, updatedAt = now)
+            } else {
+                item
+            }
+        }
+        return enforceLimitAndSort(updated)
+    }
+
+    fun toggleLock(
+        current: List<ClipItem>,
+        id: String,
+        now: Long = System.currentTimeMillis()
+    ): List<ClipItem> {
+        val updated = current.map { item ->
+            if (item.id == id) {
+                item.copy(locked = !item.locked, updatedAt = now)
             } else {
                 item
             }
@@ -156,6 +179,7 @@ object ClipboardRepository {
             obj.put("id", item.id)
             obj.put("text", item.text)
             obj.put("pinned", item.pinned)
+            obj.put("locked", item.locked)
             obj.put("createdAt", item.createdAt)
             obj.put("updatedAt", item.updatedAt)
             array.put(obj)
@@ -173,6 +197,7 @@ object ClipboardRepository {
                 if (text.isBlank()) continue
                 val id = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() }
                 val pinned = obj.optBoolean("pinned", false)
+                val locked = obj.optBoolean("locked", false)
                 val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                 val updatedAt = obj.optLong("updatedAt", createdAt)
                 result.add(
@@ -180,6 +205,7 @@ object ClipboardRepository {
                         id = id,
                         text = text,
                         pinned = pinned,
+                        locked = locked,
                         createdAt = createdAt,
                         updatedAt = updatedAt
                     )

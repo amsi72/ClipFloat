@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,11 +75,16 @@ class FloatingClipboardService : Service(),
 
     private val itemsState = mutableStateOf<List<ClipItem>>(emptyList())
     private val copiedItemIdState = mutableStateOf<String?>(null)
+    private val pixCopiedState = mutableStateOf(false)
     private val statusBannerState = mutableStateOf<String?>(null)
     private val minimizedState = mutableStateOf(false)
     private val isMaximizedState = mutableStateOf(false)
     private val isOverDismissZoneState = mutableStateOf(false)
     private val transparencyState = mutableFloatStateOf(0f)
+    private val securitySettingsState = mutableStateOf(SecuritySettings())
+    private val biometricAvailableState = mutableStateOf(false)
+    private val isVaultLockedState = mutableStateOf(false)
+    private val unlockErrorState = mutableStateOf<String?>(null)
     private val availableUpdateState = mutableStateOf<UpdateInfo?>(null)
     private val checkingUpdateState = mutableStateOf(false)
     private val downloadingUpdateState = mutableStateOf(false)
@@ -93,8 +99,10 @@ class FloatingClipboardService : Service(),
     private var lastSelfCopiedText: String? = null
     private var lastSelfCopiedAtMs = 0L
     private var copyFeedbackJob: Job? = null
+    private var pixCopyResetJob: Job? = null
     private var bannerResetJob: Job? = null
     private var captureJob: Job? = null
+    private var biometricVisibilityRestoreJob: Job? = null
 
     private var savedWidth = 0
     private var savedHeight = 0
@@ -109,7 +117,7 @@ class FloatingClipboardService : Service(),
             if (clipText == lastSelfCopiedText && (now - lastSelfCopiedAtMs) < 1200L) {
                 return@OnPrimaryClipChangedListener
             }
-            addItemInternal(text = clipText, pinned = false, showCapturedBanner = false)
+            addItemInternal(text = clipText, pinned = false, locked = false, showCapturedBanner = false)
         }
     }
 
@@ -136,6 +144,11 @@ class FloatingClipboardService : Service(),
         themeState.value = ClipboardThemeRepository.loadTheme(this)
         autoUpdateEnabledState.value = UpdateChecker.isAutoCheckEnabled(this)
         languageState.value = AppLocalization.loadLanguage(this)
+
+        val sec = SecurityManager.loadSettings(this)
+        securitySettingsState.value = sec
+        biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
+        isVaultLockedState.value = sec.enabled
 
         runCatching {
             clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
@@ -243,6 +256,7 @@ class FloatingClipboardService : Service(),
             y = max(dp(40), (screenHeight - height) / 3)
             alpha = 1f
             title = "ClipFloat"
+            @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
@@ -262,10 +276,15 @@ class FloatingClipboardService : Service(),
                     val scope = rememberCoroutineScope()
                     val items by itemsState
                     val copiedItemId by copiedItemIdState
+                    val pixCopied by pixCopiedState
                     val statusBanner by statusBannerState
                     val minimized by minimizedState
                     val isMaximized by isMaximizedState
                     val transparency by transparencyState
+                    val securitySettings by securitySettingsState
+                    val biometricAvailable by biometricAvailableState
+                    val isVaultLocked by isVaultLockedState
+                    val unlockError by unlockErrorState
                     val availableUpdate by availableUpdateState
                     val checkingUpdate by checkingUpdateState
                     val downloadingUpdate by downloadingUpdateState
@@ -288,6 +307,25 @@ class FloatingClipboardService : Service(),
                                     UpdateChecker.markAutoChecked(service)
                                 }
                                 is UpdateCheckResult.Error -> Unit
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(Unit) {
+                        SecurityManager.authEvents.collect { event ->
+                            biometricVisibilityRestoreJob?.cancel()
+                            overlayView?.visibility = View.VISIBLE
+                            when (event) {
+                                is BiometricAuthEvent.Success -> {
+                                    isVaultLockedState.value = false
+                                    unlockErrorState.value = null
+                                }
+                                is BiometricAuthEvent.Cancelled -> {
+                                    unlockErrorState.value = null
+                                }
+                                is BiometricAuthEvent.Error -> {
+                                    unlockErrorState.value = event.message
+                                }
                             }
                         }
                     }
@@ -335,11 +373,24 @@ class FloatingClipboardService : Service(),
                         minimized = minimized,
                         isMaximized = isMaximized,
                         copiedItemId = copiedItemId,
+                        pixCopied = pixCopied,
                         statusBanner = statusBanner,
+                        securitySettings = securitySettings,
+                        biometricAvailable = biometricAvailable,
+                        isVaultLocked = isVaultLocked,
+                        unlockError = unlockError,
                         onCopyItem = ::copyItemToClipboard,
+                        onCopyPixKey = ::copyPixKey,
+                        onOpenMercadoPago = ::openMercadoPagoLink,
                         onTogglePin = ::togglePinItem,
-                        onAddItem = { text, pinned ->
-                            addItemInternal(text = text, pinned = pinned, showCapturedBanner = false)
+                        onToggleItemLock = ::toggleItemLock,
+                        onAddItem = { text, pinned, locked ->
+                            addItemInternal(
+                                text = text,
+                                pinned = pinned,
+                                locked = locked,
+                                showCapturedBanner = false
+                            )
                         },
                         onEditItem = ::editItem,
                         onDeleteItem = ::deleteItem,
@@ -347,6 +398,13 @@ class FloatingClipboardService : Service(),
                         onCaptureClipboard = {
                             captureClipboardWithTemporaryFocus(showEmptyFeedback = true)
                         },
+                        onEnableProtection = ::enableProtection,
+                        onUpdateSecurityOptions = ::updateSecurityOptions,
+                        onDisableProtection = ::disableProtection,
+                        onUnlockWithPassword = ::unlockWithPassword,
+                        onRequestBiometricUnlock = ::requestBiometricUnlock,
+                        onLockVaultNow = ::lockVaultNow,
+                        onClearUnlockError = { unlockErrorState.value = null },
                         onTextInputActiveChange = ::setTextInputActive,
                         onDrag = ::moveBy,
                         onBubbleDragStart = ::onBubbleDragStart,
@@ -492,6 +550,80 @@ class FloatingClipboardService : Service(),
         captureClipboardWithTemporaryFocus(showEmptyFeedback = false)
     }
 
+    private fun enableProtection(password: String, biometricEnabled: Boolean, lockOnOpen: Boolean) {
+        val updated = SecurityManager.enableWithPassword(
+            context = this,
+            password = password,
+            biometricEnabled = biometricEnabled,
+            lockOnOpen = lockOnOpen
+        )
+        securitySettingsState.value = updated
+        biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
+        isVaultLockedState.value = false
+        unlockErrorState.value = null
+        showTransientBanner(AppLocalization.strings(languageState.value).securitySavedFeedback)
+    }
+
+    private fun updateSecurityOptions(biometricEnabled: Boolean, lockOnOpen: Boolean) {
+        val updated = SecurityManager.updateOptions(
+            context = this,
+            biometricEnabled = biometricEnabled,
+            lockOnOpen = lockOnOpen
+        )
+        securitySettingsState.value = updated
+        biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
+    }
+
+    private fun disableProtection() {
+        val updated = SecurityManager.disableProtection(this)
+        securitySettingsState.value = updated
+        isVaultLockedState.value = false
+        unlockErrorState.value = null
+        showTransientBanner(AppLocalization.strings(languageState.value).securityDisabledFeedback)
+    }
+
+    private fun unlockWithPassword(candidate: String) {
+        if (SecurityManager.verifyPassword(this, candidate)) {
+            isVaultLockedState.value = false
+            unlockErrorState.value = null
+        } else {
+            unlockErrorState.value = AppLocalization.strings(languageState.value).wrongPasswordError
+        }
+    }
+
+    private fun requestBiometricUnlock() {
+        if (!securitySettingsState.value.biometricEnabled) return
+        if (!SecurityManager.isBiometricAvailable(this)) {
+            biometricAvailableState.value = false
+            unlockErrorState.value = AppLocalization.strings(languageState.value).biometricUnavailable
+            return
+        }
+        unlockErrorState.value = null
+        setTextInputActive(false)
+        overlayView?.visibility = View.INVISIBLE
+        biometricVisibilityRestoreJob?.cancel()
+        biometricVisibilityRestoreJob = serviceScope.launch {
+            delay(20_000L)
+            overlayView?.visibility = View.VISIBLE
+        }
+        val intent = Intent(this, BiometricAuthActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            biometricVisibilityRestoreJob?.cancel()
+            overlayView?.visibility = View.VISIBLE
+            unlockErrorState.value = AppLocalization.strings(languageState.value).biometricAuthFailed
+        }
+    }
+
+    private fun lockVaultNow() {
+        if (!securitySettingsState.value.enabled) return
+        isVaultLockedState.value = true
+        unlockErrorState.value = null
+    }
+
     private fun setTextInputActive(active: Boolean) {
         if (isTextInputActive == active) return
         isTextInputActive = active
@@ -506,6 +638,7 @@ class FloatingClipboardService : Service(),
         } else {
             windowParams.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
+        @Suppress("DEPRECATION")
         val newSoftInput = if (focusable) {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
@@ -542,6 +675,7 @@ class FloatingClipboardService : Service(),
                     addItemInternal(
                         text = clipText,
                         pinned = false,
+                        locked = false,
                         showCapturedBanner = showEmptyFeedback
                     )
                 } else if (showEmptyFeedback) {
@@ -567,12 +701,14 @@ class FloatingClipboardService : Service(),
     private fun addItemInternal(
         text: String,
         pinned: Boolean,
+        locked: Boolean,
         showCapturedBanner: Boolean
     ) {
         val updated = ClipboardRepository.addOrPromote(
             current = itemsState.value,
             rawText = text,
-            pinned = pinned
+            pinned = pinned,
+            locked = locked
         )
         itemsState.value = updated
         ClipboardRepository.saveItems(this, updated)
@@ -581,12 +717,13 @@ class FloatingClipboardService : Service(),
         }
     }
 
-    private fun editItem(id: String, newText: String, pinned: Boolean) {
+    private fun editItem(id: String, newText: String, pinned: Boolean, locked: Boolean) {
         val updated = ClipboardRepository.updateItem(
             current = itemsState.value,
             id = id,
             newRawText = newText,
-            pinned = pinned
+            pinned = pinned,
+            locked = locked
         )
         itemsState.value = updated
         ClipboardRepository.saveItems(this, updated)
@@ -594,6 +731,12 @@ class FloatingClipboardService : Service(),
 
     private fun togglePinItem(id: String) {
         val updated = ClipboardRepository.togglePin(itemsState.value, id)
+        itemsState.value = updated
+        ClipboardRepository.saveItems(this, updated)
+    }
+
+    private fun toggleItemLock(id: String) {
+        val updated = ClipboardRepository.toggleLock(itemsState.value, id)
         itemsState.value = updated
         ClipboardRepository.saveItems(this, updated)
     }
@@ -611,6 +754,11 @@ class FloatingClipboardService : Service(),
     }
 
     private fun copyItemToClipboard(item: ClipItem) {
+        if (securitySettingsState.value.enabled && isVaultLockedState.value &&
+            (securitySettingsState.value.lockOnOpen || item.locked)
+        ) {
+            return
+        }
         lastSelfCopiedText = item.text
         lastSelfCopiedAtMs = System.currentTimeMillis()
         val ok = runCatching {
@@ -625,6 +773,32 @@ class FloatingClipboardService : Service(),
                     copiedItemIdState.value = null
                 }
             }
+        }
+    }
+
+    private fun copyPixKey() {
+        lastSelfCopiedText = SUPPORT_PIX_KEY
+        lastSelfCopiedAtMs = System.currentTimeMillis()
+        val ok = runCatching {
+            clipboardManager.setPrimaryClip(ClipData.newPlainText("ClipFloat Pix", SUPPORT_PIX_KEY))
+        }.isSuccess
+        if (ok) {
+            pixCopiedState.value = true
+            pixCopyResetJob?.cancel()
+            pixCopyResetJob = serviceScope.launch {
+                delay(2000L)
+                pixCopiedState.value = false
+            }
+        }
+    }
+
+    private fun openMercadoPagoLink() {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_MERCADO_PAGO_URL)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
         }
     }
 
@@ -824,6 +998,10 @@ class FloatingClipboardService : Service(),
         val view = overlayView ?: return
         if (!::windowParams.isInitialized) return
         setTextInputActive(false)
+        if (securitySettingsState.value.enabled) {
+            isVaultLockedState.value = true
+            unlockErrorState.value = null
+        }
         savedWidth = windowParams.width
         savedHeight = windowParams.height
         minimizedState.value = true
@@ -1017,6 +1195,8 @@ class FloatingClipboardService : Service(),
 
     companion object {
         const val ACTION_STOP = "com.clipfloat.action.STOP"
+        const val SUPPORT_PIX_KEY = "a21d6cf3-78a3-4f8c-9244-1500319cc4fa"
+        const val SUPPORT_MERCADO_PAGO_URL = "https://link.mercadopago.com.br/calcfloat"
         private const val CHANNEL_ID = "clipfloat_overlay"
         private const val NOTIFICATION_ID = 4208
 

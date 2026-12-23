@@ -1,5 +1,11 @@
 # Version History — ClipFloat
 
+## v1.1
+- Added password and biometric protection for copied items, with options to lock the full list on open or protect individual items.
+- Added the "Support the project" screen in the menu with Pix (quick key copy) and Mercado Pago contribution options.
+- Applied the new realistic Saturn-ring clipboard icon to both the app launcher and the About screen.
+- Simplified subpanel headers (including About) to keep only the "X" button returning to the main screen.
+
 ## v1.0
 - Initial release of ClipFloat with resizable floating window, maximum expand/restore, bubble minimization, and Quick Settings Tile trigger.
 - Clipboard manager with automatic/manual capture, tap-to-copy, pin-to-top, inline editing, manual item creation, search, individual deletion, and clear unpinned items with local persistence.

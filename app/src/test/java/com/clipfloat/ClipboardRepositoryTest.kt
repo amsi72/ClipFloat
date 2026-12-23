@@ -55,11 +55,20 @@ class ClipboardRepositoryTest {
     @Test
     fun jsonRoundTripPreservesAllFields() {
         val original = listOf(
-            ClipItem(id = "p1", text = "Linha 1\nLinha 2", pinned = true, createdAt = 1000L, updatedAt = 2000L),
-            ClipItem(id = "u1", text = "Texto simples", pinned = false, createdAt = 1500L, updatedAt = 1500L)
+            ClipItem(id = "p1", text = "Linha 1\nLinha 2", pinned = true, locked = true, createdAt = 1000L, updatedAt = 2000L),
+            ClipItem(id = "u1", text = "Texto simples", pinned = false, locked = false, createdAt = 1500L, updatedAt = 1500L)
         )
         val json = ClipboardRepository.serializeJson(original)
         val restored = ClipboardRepository.deserializeJson(json)
         assertEquals(original, restored)
+    }
+
+    @Test
+    fun toggleLockUpdatesItemProtectionState() {
+        val item = ClipItem(id = "sec1", text = "Senha banco", pinned = false, locked = false, createdAt = 10L, updatedAt = 10L)
+        val locked = ClipboardRepository.toggleLock(listOf(item), "sec1", now = 20L)
+        assertTrue(locked[0].locked)
+        val unlocked = ClipboardRepository.toggleLock(locked, "sec1", now = 30L)
+        assertFalse(unlocked[0].locked)
     }
 }

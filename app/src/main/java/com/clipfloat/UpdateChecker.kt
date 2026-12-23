@@ -395,6 +395,15 @@ object UpdateChecker {
     fun defaultVersionHistory(language: AppLanguage): List<VersionHistoryEntry> = when (language) {
         AppLanguage.PT -> listOf(
             VersionHistoryEntry(
+                "v1.1",
+                listOf(
+                    "Adicionada proteção por senha e biometria para os itens copiados, com opção de bloquear toda a lista ao abrir ou proteger itens individuais.",
+                    "Adicionada a tela \"Apoiar o projeto\" no menu com opções de contribuição via Pix (cópia rápida da chave) e Mercado Pago.",
+                    "Aplicado o novo ícone oficial realista de prancheta com anéis estilo Saturno na tela de aplicativos e na tela Sobre.",
+                    "Simplificado o cabeçalho das subtelas (incluindo Sobre), mantendo apenas o botão \"X\" para retornar à tela principal."
+                )
+            ),
+            VersionHistoryEntry(
                 "v1.0",
                 listOf(
                     "Lançamento inicial do ClipFloat com janela flutuante redimensionável, expansão máxima, minimização em bolha e acionamento via Quick Settings Tile.",
@@ -406,6 +415,15 @@ object UpdateChecker {
 
         AppLanguage.EN -> listOf(
             VersionHistoryEntry(
+                "v1.1",
+                listOf(
+                    "Added password and biometric protection for copied items, with options to lock the full list on open or protect individual items.",
+                    "Added the \"Support the project\" screen in the menu with Pix (quick key copy) and Mercado Pago contribution options.",
+                    "Applied the new realistic Saturn-ring clipboard icon to both the app launcher and the About screen.",
+                    "Simplified subpanel headers (including About) to keep only the \"X\" button returning to the main screen."
+                )
+            ),
+            VersionHistoryEntry(
                 "v1.0",
                 listOf(
                     "Initial release of ClipFloat with resizable floating window, maximum expand/restore, bubble minimization, and Quick Settings Tile trigger.",
@@ -416,6 +434,15 @@ object UpdateChecker {
         )
 
         AppLanguage.ES -> listOf(
+            VersionHistoryEntry(
+                "v1.1",
+                listOf(
+                    "Añadida protección por contraseña y biometría para los elementos copiados, con opción de bloquear toda la lista al abrir o proteger elementos individuales.",
+                    "Añadida la pantalla \"Apoyar el proyecto\" en el menú con opciones de contribución por Pix (copia rápida de clave) y Mercado Pago.",
+                    "Aplicado el nuevo icono oficial realista de portapapeles con anillos estilo Saturno en el lanzador y en la pantalla Acerca de.",
+                    "Simplificado el encabezado de las subpantallas (incluida Acerca de), manteniendo solo el botón \"X\" para volver a la pantalla principal."
+                )
+            ),
             VersionHistoryEntry(
                 "v1.0",
                 listOf(
