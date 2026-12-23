@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipFloat</string>
+    <string name="tile_label">ClipFloat</string>
+    <string name="notification_channel_name">ClipFloat</string>
+    <string name="notification_channel_description">Mantém o gerenciador de área de transferência flutuante ativo sobre outros aplicativos.</string>
+    <string name="notification_title">ClipFloat ativo</string>
+    <string name="notification_text">Toque para abrir as opções ou fechar o gerenciador flutuante.</string>
+    <string name="notification_action_close">Fechar</string>
+</resources>

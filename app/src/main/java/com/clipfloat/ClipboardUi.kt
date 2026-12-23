@@ -1,0 +1,2310 @@
+package com.clipfloat
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Policy
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val CloseButtonRed = Color(0xFFE53935)
+private val CopiedSuccessGreen = Color(0xFF2FB36D)
+
+private enum class ActiveOverlayPanel {
+    NONE,
+    THEME,
+    ABOUT
+}
+
+private data class EditorModalState(
+    val editingItemId: String?,
+    val initialText: String,
+    val initialPinned: Boolean
+)
+
+private fun contrastContentColor(background: Color): Color {
+    return if (background.luminance() > 0.5f) {
+        Color(0xFF1B242B)
+    } else {
+        Color(0xFFF4F6FA)
+    }
+}
+
+private fun outlineColorFor(textColor: Color): Color {
+    return if (textColor.luminance() > 0.5f) {
+        Color.Black
+    } else {
+        Color.White
+    }
+}
+
+@Composable
+fun BubbleDismissZone(
+    label: String,
+    highlighted: Boolean
+) {
+    val containerColor = if (highlighted) {
+        CloseButtonRed.copy(alpha = 0.94f)
+    } else {
+        Color(0xFF1E2229).copy(alpha = 0.92f)
+    }
+    val borderColor = if (highlighted) {
+        Color.White.copy(alpha = 0.72f)
+    } else {
+        Color.White.copy(alpha = 0.22f)
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        shadowElevation = if (highlighted) 10.dp else 6.dp,
+        border = BorderStroke(if (highlighted) 1.5.dp else 1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (highlighted) 22.dp else 18.dp,
+                vertical = if (highlighted) 12.dp else 10.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun FloatingClipboardContent(
+    items: List<ClipItem>,
+    themeConfig: ClipboardThemeConfig,
+    language: AppLanguage,
+    transparency: Float,
+    minimized: Boolean,
+    isMaximized: Boolean,
+    copiedItemId: String?,
+    statusBanner: String?,
+    onCopyItem: (ClipItem) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onAddItem: (text: String, pinned: Boolean) -> Unit,
+    onEditItem: (id: String, newText: String, pinned: Boolean) -> Unit,
+    onDeleteItem: (String) -> Unit,
+    onClearUnpinned: () -> Unit,
+    onCaptureClipboard: () -> Unit,
+    onTextInputActiveChange: (Boolean) -> Unit,
+    onDrag: (dx: Float, dy: Float) -> Unit,
+    onBubbleDragStart: () -> Unit,
+    onBubbleDragEnd: () -> Unit,
+    onBubbleDragCancel: () -> Unit,
+    onResize: (dx: Float, dy: Float) -> Unit,
+    onResizeEdge: (dx: Float, dy: Float, fromLeft: Boolean, fromTop: Boolean) -> Unit,
+    onToggleMaximize: () -> Unit,
+    onMinimize: () -> Unit,
+    onRestore: () -> Unit,
+    onClose: () -> Unit,
+    availableUpdate: UpdateInfo?,
+    checkingUpdate: Boolean,
+    downloadingUpdate: Boolean,
+    downloadProgress: Int,
+    updateFeedback: String?,
+    autoUpdateEnabled: Boolean,
+    onAutoUpdateEnabledChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: (UpdateInfo) -> Unit,
+    onDismissUpdate: () -> Unit,
+    onOpenGitHub: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onReportFeedback: () -> Unit,
+    onTransparencyChange: (Float) -> Unit,
+    onThemeChange: (ClipboardThemeConfig) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit
+) {
+    val strings = remember(language) { AppLocalization.strings(language) }
+    val clampedTransparency = transparency.coerceIn(0f, 1f)
+    val windowAlpha = (1f - clampedTransparency).coerceIn(0f, 1f)
+    val hasTransparency = clampedTransparency > 0.05f
+    val isFullTransparency = clampedTransparency >= 0.85f
+    val isDarkBackdrop = isSystemInDarkTheme()
+    val fullTransparencyTextColor = if (isDarkBackdrop) Color.White else Color(0xFF111318)
+    val effectiveCardText = if (isFullTransparency) fullTransparencyTextColor else themeConfig.cardText
+    val effectivePinnedText = if (isFullTransparency) fullTransparencyTextColor else themeConfig.pinnedCardText
+    val effectiveActionText = if (isFullTransparency) fullTransparencyTextColor else themeConfig.actionSurfaceText
+    val headerAlpha = windowAlpha.coerceAtLeast(0.88f)
+    val headerContentColor = contrastContentColor(themeConfig.header)
+    val backgroundContentColor = contrastContentColor(themeConfig.background)
+
+    if (minimized) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { onBubbleDragStart() },
+                        onDragEnd = { onBubbleDragEnd() },
+                        onDragCancel = { onBubbleDragCancel() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.x, dragAmount.y)
+                        }
+                    )
+                }
+                .clickable { onRestore() }
+                .border(1.5.dp, themeConfig.accent, CircleShape),
+            shape = CircleShape,
+            color = themeConfig.background.copy(alpha = windowAlpha.coerceAtLeast(0.25f)),
+            shadowElevation = if (windowAlpha > 0.2f) 6.dp else 0.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.ContentPaste,
+                    contentDescription = strings.openClipboard,
+                    tint = themeConfig.accent,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+        return
+    }
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var languageSubmenuOpen by remember { mutableStateOf(false) }
+    var activePanel by remember { mutableStateOf(ActiveOverlayPanel.NONE) }
+    var searchVisible by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var editorModal by remember { mutableStateOf<EditorModalState?>(null) }
+    var clearConfirmVisible by remember { mutableStateOf(false) }
+
+    val textInputNeeded = activePanel == ActiveOverlayPanel.NONE &&
+        (editorModal != null || searchVisible)
+
+    LaunchedEffect(textInputNeeded) {
+        onTextInputActiveChange(textInputNeeded)
+    }
+
+    val filteredItems = remember(items, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) items else items.filter { it.text.contains(q, ignoreCase = true) }
+    }
+    val pinnedCount = remember(items) { items.count { it.pinned } }
+    val unpinnedCount = items.size - pinnedCount
+
+    val surfaceAlpha = if (activePanel == ActiveOverlayPanel.NONE && editorModal == null && !clearConfirmVisible) {
+        windowAlpha
+    } else {
+        0.98f
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    1.dp,
+                    backgroundContentColor.copy(alpha = if (surfaceAlpha > 0.05f) 0.16f else 0.24f),
+                    RoundedCornerShape(18.dp)
+                ),
+            shape = RoundedCornerShape(18.dp),
+            color = themeConfig.background.copy(alpha = surfaceAlpha),
+            shadowElevation = if (surfaceAlpha > 0.2f) 8.dp else 0.dp
+        ) {
+            when (activePanel) {
+                ActiveOverlayPanel.NONE -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Header arrastável
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(themeConfig.header.copy(alpha = headerAlpha))
+                                .padding(horizontal = 4.dp)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        onDrag(dragAmount.x, dragAmount.y)
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    menuExpanded = !menuExpanded
+                                    if (!menuExpanded) languageSubmenuOpen = false
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = strings.menuOptions,
+                                    tint = headerContentColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            CompactOpacitySlider(
+                                opacity = windowAlpha,
+                                activeColor = themeConfig.accent,
+                                inactiveColor = headerContentColor.copy(alpha = 0.35f),
+                                onOpacityChange = { newOpacity ->
+                                    onTransparencyChange((1f - newOpacity).coerceIn(0f, 1f))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp)
+                            )
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        languageSubmenuOpen = false
+                                        onToggleMaximize()
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMaximized) {
+                                            Icons.Default.FullscreenExit
+                                        } else {
+                                            Icons.Default.Fullscreen
+                                        },
+                                        contentDescription = if (isMaximized) {
+                                            strings.restoreWindow
+                                        } else {
+                                            strings.expandMax
+                                        },
+                                        tint = headerContentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        languageSubmenuOpen = false
+                                        searchVisible = false
+                                        editorModal = null
+                                        clearConfirmVisible = false
+                                        onMinimize()
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Remove,
+                                        contentDescription = strings.minimize,
+                                        tint = headerContentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        languageSubmenuOpen = false
+                                        onClose()
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = strings.close,
+                                        tint = CloseButtonRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Barra de ações do gerenciador de área de transferência
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(themeConfig.actionSurface.copy(alpha = windowAlpha.coerceAtLeast(0.18f)))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                ContrastOutlinedText(
+                                    text = String.format(strings.itemsCountFormat, items.size),
+                                    color = effectiveActionText,
+                                    outlined = hasTransparency,
+                                    fontSizeSp = 11.5f,
+                                    fontWeight = FontWeight.SemiBold,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (pinnedCount > 0) {
+                                    ContrastOutlinedText(
+                                        text = String.format(strings.pinnedCountFormat, pinnedCount),
+                                        color = if (hasTransparency) effectiveActionText else themeConfig.accent,
+                                        outlined = hasTransparency,
+                                        fontSizeSp = 10f,
+                                        fontWeight = FontWeight.Medium,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        onCaptureClipboard()
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.ContentPaste,
+                                        contentDescription = strings.captureClipboardDesc,
+                                        tint = effectiveActionText,
+                                        outlined = hasTransparency,
+                                        iconSize = 17.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        editorModal = EditorModalState(
+                                            editingItemId = null,
+                                            initialText = "",
+                                            initialPinned = false
+                                        )
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = strings.addItemDesc,
+                                        tint = themeConfig.accent,
+                                        outlined = hasTransparency,
+                                        iconSize = 19.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        searchVisible = !searchVisible
+                                        if (!searchVisible) searchQuery = ""
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = strings.searchItemsDesc,
+                                        tint = if (searchVisible) themeConfig.accent else effectiveActionText,
+                                        outlined = hasTransparency,
+                                        iconSize = 17.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        if (unpinnedCount > 0) {
+                                            clearConfirmVisible = true
+                                        }
+                                    },
+                                    enabled = unpinnedCount > 0,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = strings.clearUnpinnedDesc,
+                                        tint = if (unpinnedCount > 0) {
+                                            effectiveActionText
+                                        } else {
+                                            effectiveActionText.copy(alpha = 0.35f)
+                                        },
+                                        outlined = hasTransparency && unpinnedCount > 0,
+                                        iconSize = 18.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (statusBanner != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                color = themeConfig.accent.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, themeConfig.accent.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = statusBanner,
+                                    color = backgroundContentColor,
+                                    fontSize = 11.5f.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (searchVisible) {
+                            val searchFocusRequester = remember { FocusRequester() }
+                            LaunchedEffect(Unit) {
+                                runCatching { searchFocusRequester.requestFocus() }
+                            }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester),
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        text = strings.searchPlaceholder,
+                                        fontSize = 12.sp,
+                                        color = backgroundContentColor.copy(alpha = 0.6f)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = strings.close,
+                                                tint = backgroundContentColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = backgroundContentColor
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = themeConfig.accent,
+                                    unfocusedBorderColor = backgroundContentColor.copy(alpha = 0.28f),
+                                    focusedContainerColor = themeConfig.card.copy(alpha = 0.85f),
+                                    unfocusedContainerColor = themeConfig.card.copy(alpha = 0.72f),
+                                    cursorColor = themeConfig.accent
+                                )
+                            )
+                        }
+
+                        // Lista principal de itens da área de transferência
+                        if (filteredItems.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentPaste,
+                                        contentDescription = null,
+                                        tint = backgroundContentColor.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) {
+                                            strings.emptySearchTitle
+                                        } else {
+                                            strings.emptyListTitle
+                                        },
+                                        color = backgroundContentColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (searchQuery.isBlank()) {
+                                        Text(
+                                            text = strings.emptyListSubtitle,
+                                            color = backgroundContentColor.copy(alpha = 0.72f),
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Button(
+                                                onClick = onCaptureClipboard,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = themeConfig.accent,
+                                                    contentColor = themeConfig.accentText
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = strings.captureNowAction,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    editorModal = EditorModalState(
+                                                        editingItemId = null,
+                                                        initialText = "",
+                                                        initialPinned = false
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                border = BorderStroke(1.dp, backgroundContentColor.copy(alpha = 0.35f))
+                                            ) {
+                                                Text(
+                                                    text = strings.addManualAction,
+                                                    color = backgroundContentColor,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(bottom = 4.dp)
+                            ) {
+                                items(items = filteredItems, key = { it.id }) { item ->
+                                    ClipItemCard(
+                                        item = item,
+                                        isCopied = copiedItemId == item.id,
+                                        themeConfig = themeConfig,
+                                        cardAlpha = windowAlpha,
+                                        hasTransparency = hasTransparency,
+                                        effectiveTextColor = if (item.pinned) effectivePinnedText else effectiveCardText,
+                                        strings = strings,
+                                        onCopy = { onCopyItem(item) },
+                                        onTogglePin = { onTogglePin(item.id) },
+                                        onEdit = {
+                                            editorModal = EditorModalState(
+                                                editingItemId = item.id,
+                                                initialText = item.text,
+                                                initialPinned = item.pinned
+                                            )
+                                        },
+                                        onDelete = { onDeleteItem(item.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ActiveOverlayPanel.THEME -> {
+                    ThemePanel(
+                        currentTheme = themeConfig,
+                        language = language,
+                        onSelectTheme = onThemeChange,
+                        onDrag = onDrag,
+                        onDismiss = { activePanel = ActiveOverlayPanel.NONE }
+                    )
+                }
+
+                ActiveOverlayPanel.ABOUT -> {
+                    AboutPanel(
+                        themeConfig = themeConfig,
+                        language = language,
+                        availableUpdate = availableUpdate,
+                        checkingUpdate = checkingUpdate,
+                        downloadingUpdate = downloadingUpdate,
+                        downloadProgress = downloadProgress,
+                        updateFeedback = updateFeedback,
+                        autoUpdateEnabled = autoUpdateEnabled,
+                        onAutoUpdateEnabledChange = onAutoUpdateEnabledChange,
+                        onCheckUpdate = onCheckUpdate,
+                        onInstallUpdate = onInstallUpdate,
+                        onDismissUpdate = onDismissUpdate,
+                        onOpenGitHub = onOpenGitHub,
+                        onOpenPrivacyPolicy = onOpenPrivacyPolicy,
+                        onReportFeedback = onReportFeedback,
+                        onDrag = onDrag,
+                        onMinimize = onMinimize,
+                        onClose = onClose,
+                        onDismiss = { activePanel = ActiveOverlayPanel.NONE }
+                    )
+                }
+            }
+        }
+
+        // Menu interno renderizado no próprio Box raiz (evita BadTokenException de Popup em Service)
+        if (menuExpanded && activePanel == ActiveOverlayPanel.NONE) {
+            val menuBgColor = if (themeConfig.background == Color.Black) {
+                Color(0xFF101216)
+            } else {
+                themeConfig.header.copy(alpha = 0.98f)
+            }
+            val menuTextColor = contrastContentColor(menuBgColor)
+            val menuDividerColor = menuTextColor.copy(alpha = 0.16f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        menuExpanded = false
+                        languageSubmenuOpen = false
+                    }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 42.dp)
+                        .widthIn(min = 172.dp, max = 230.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = menuBgColor,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, menuTextColor.copy(alpha = 0.22f))
+                ) {
+                    if (!languageSubmenuOpen) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            OverlayMenuOptionRow(
+                                icon = Icons.Outlined.Palette,
+                                label = strings.menuColors,
+                                textColor = menuTextColor,
+                                onClick = {
+                                    menuExpanded = false
+                                    languageSubmenuOpen = false
+                                    activePanel = ActiveOverlayPanel.THEME
+                                }
+                            )
+                            HorizontalDivider(color = menuDividerColor)
+                            OverlayMenuOptionRow(
+                                icon = Icons.Outlined.Language,
+                                label = strings.menuLanguage,
+                                textColor = menuTextColor,
+                                onClick = { languageSubmenuOpen = true }
+                            )
+                            HorizontalDivider(color = menuDividerColor)
+                            OverlayMenuOptionRow(
+                                icon = Icons.Outlined.Info,
+                                label = strings.menuAbout,
+                                textColor = menuTextColor,
+                                onClick = {
+                                    menuExpanded = false
+                                    languageSubmenuOpen = false
+                                    activePanel = ActiveOverlayPanel.ABOUT
+                                }
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { languageSubmenuOpen = false }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = strings.backToClipboard,
+                                    tint = menuTextColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.changeLanguageTitle,
+                                    color = menuTextColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            HorizontalDivider(color = menuDividerColor)
+                            AppLanguage.entries.forEachIndexed { idx, langOption ->
+                                val isSelected = langOption == language
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onLanguageChange(langOption)
+                                            languageSubmenuOpen = false
+                                            menuExpanded = false
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = langOption.nativeName,
+                                        color = if (isSelected) themeConfig.accent else menuTextColor,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = themeConfig.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (idx < AppLanguage.entries.lastIndex) {
+                                    HorizontalDivider(color = menuDividerColor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Modal interno de inclusão / edição (renderizado no Box raiz, nunca AlertDialog)
+        val currentEditor = editorModal
+        if (currentEditor != null && activePanel == ActiveOverlayPanel.NONE) {
+            ItemEditorOverlay(
+                modal = currentEditor,
+                themeConfig = themeConfig,
+                strings = strings,
+                onDismiss = { editorModal = null },
+                onSave = { text, pinned ->
+                    if (currentEditor.editingItemId == null) {
+                        onAddItem(text, pinned)
+                    } else {
+                        onEditItem(currentEditor.editingItemId, text, pinned)
+                    }
+                    editorModal = null
+                }
+            )
+        }
+
+        // Confirmação interna para limpar itens não fixados
+        if (clearConfirmVisible && activePanel == ActiveOverlayPanel.NONE) {
+            ClearUnpinnedConfirmOverlay(
+                themeConfig = themeConfig,
+                strings = strings,
+                onDismiss = { clearConfirmVisible = false },
+                onConfirm = {
+                    clearConfirmVisible = false
+                    onClearUnpinned()
+                }
+            )
+        }
+
+        // Borda inferior dedicada para redimensionamento vertical
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(16.dp)
+                .padding(horizontal = 28.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onResizeEdge(0f, dragAmount.y, false, false)
+                    }
+                }
+        )
+
+        // Alça de redimensionamento no canto inferior direito
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .width(26.dp)
+                .height(19.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onResize(dragAmount.x, dragAmount.y)
+                    }
+                },
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .padding(end = 6.dp, bottom = 5.dp)
+                    .size(10.dp)
+            ) {
+                val gripColor = backgroundContentColor.copy(alpha = 0.55f)
+                drawLine(
+                    color = gripColor,
+                    start = Offset(size.width * 0.35f, size.height),
+                    end = Offset(size.width, size.height * 0.35f),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = gripColor,
+                    start = Offset(size.width * 0.72f, size.height),
+                    end = Offset(size.width, size.height * 0.72f),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipItemCard(
+    item: ClipItem,
+    isCopied: Boolean,
+    themeConfig: ClipboardThemeConfig,
+    cardAlpha: Float,
+    hasTransparency: Boolean,
+    effectiveTextColor: Color,
+    strings: AppStrings,
+    onCopy: () -> Unit,
+    onTogglePin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val baseCardColor = if (item.pinned) themeConfig.pinnedCard else themeConfig.card
+    val borderColor = when {
+        isCopied -> CopiedSuccessGreen
+        item.pinned -> themeConfig.accent.copy(alpha = 0.75f)
+        else -> effectiveTextColor.copy(alpha = if (hasTransparency) 0.25f else 0.12f)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onCopy),
+        shape = RoundedCornerShape(12.dp),
+        color = baseCardColor.copy(alpha = cardAlpha),
+        border = BorderStroke(if (item.pinned || isCopied) 1.3.dp else 1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = item.text,
+                    color = effectiveTextColor,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    style = if (hasTransparency) {
+                        val outline = outlineColorFor(effectiveTextColor)
+                        TextStyle(
+                            shadow = Shadow(
+                                color = outline.copy(alpha = 0.85f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 5f
+                            )
+                        )
+                    } else {
+                        TextStyle.Default
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isCopied) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CopiedSuccessGreen.copy(alpha = 0.20f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = CopiedSuccessGreen,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = strings.copiedBadge,
+                                color = CopiedSuccessGreen,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else if (item.pinned) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(themeConfig.accent.copy(alpha = 0.22f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = null,
+                                tint = themeConfig.accent,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = strings.pinnedLabel,
+                                color = themeConfig.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        ContrastOutlinedIcon(
+                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = strings.copiedBadge,
+                            tint = if (isCopied) CopiedSuccessGreen else effectiveTextColor.copy(alpha = 0.78f),
+                            outlined = hasTransparency,
+                            iconSize = 15.dp
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePin,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        ContrastOutlinedIcon(
+                            imageVector = if (item.pinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = if (item.pinned) strings.unpinItemDesc else strings.pinItemDesc,
+                            tint = if (item.pinned) themeConfig.accent else effectiveTextColor.copy(alpha = 0.78f),
+                            outlined = hasTransparency,
+                            iconSize = 15.dp
+                        )
+                    }
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        ContrastOutlinedIcon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = strings.editItemDesc,
+                            tint = effectiveTextColor.copy(alpha = 0.78f),
+                            outlined = hasTransparency,
+                            iconSize = 15.dp
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        ContrastOutlinedIcon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = strings.deleteItemDesc,
+                            tint = CloseButtonRed.copy(alpha = 0.88f),
+                            outlined = hasTransparency,
+                            iconSize = 16.dp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ItemEditorOverlay(
+    modal: EditorModalState,
+    themeConfig: ClipboardThemeConfig,
+    strings: AppStrings,
+    onDismiss: () -> Unit,
+    onSave: (text: String, pinned: Boolean) -> Unit
+) {
+    var draftText by remember(modal) { mutableStateOf(modal.initialText) }
+    var draftPinned by remember(modal) { mutableStateOf(modal.initialPinned) }
+    val focusRequester = remember { FocusRequester() }
+    val panelColor = themeConfig.background
+    val contentColor = contrastContentColor(panelColor)
+
+    LaunchedEffect(modal) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { },
+            shape = RoundedCornerShape(16.dp),
+            color = panelColor,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.22f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (modal.editingItemId == null) {
+                            strings.addEditorTitle
+                        } else {
+                            strings.editEditorTitle
+                        },
+                        color = contentColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = strings.cancelAction,
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp, max = 180.dp)
+                        .focusRequester(focusRequester),
+                    placeholder = {
+                        Text(
+                            text = strings.editorPlaceholder,
+                            fontSize = 12.sp,
+                            color = contentColor.copy(alpha = 0.55f)
+                        )
+                    },
+                    textStyle = TextStyle(
+                        fontSize = 13.sp,
+                        color = contentColor,
+                        lineHeight = 18.sp
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = themeConfig.accent,
+                        unfocusedBorderColor = contentColor.copy(alpha = 0.28f),
+                        focusedContainerColor = themeConfig.card,
+                        unfocusedContainerColor = themeConfig.card,
+                        cursorColor = themeConfig.accent
+                    )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { draftPinned = !draftPinned }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (draftPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = null,
+                            tint = if (draftPinned) themeConfig.accent else contentColor.copy(alpha = 0.75f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = strings.pinOnSaveLabel,
+                            color = contentColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Switch(
+                        checked = draftPinned,
+                        onCheckedChange = { draftPinned = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = contrastContentColor(themeConfig.accent),
+                            checkedTrackColor = themeConfig.accent
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.28f))
+                    ) {
+                        Text(
+                            text = strings.cancelAction,
+                            color = contentColor,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(draftText, draftPinned) },
+                        enabled = draftText.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = themeConfig.accent,
+                            contentColor = themeConfig.accentText
+                        )
+                    ) {
+                        Text(
+                            text = strings.saveAction,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearUnpinnedConfirmOverlay(
+    themeConfig: ClipboardThemeConfig,
+    strings: AppStrings,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val contentColor = contrastContentColor(themeConfig.background)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { },
+            shape = RoundedCornerShape(16.dp),
+            color = themeConfig.background,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, contentColor.copy(alpha = 0.22f))
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.clearConfirmTitle,
+                    color = contentColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = strings.clearConfirmMessage,
+                    color = contentColor.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.28f))
+                    ) {
+                        Text(
+                            text = strings.cancelAction,
+                            color = contentColor,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onConfirm,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CloseButtonRed,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(
+                            text = strings.clearConfirmAction,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayMenuOptionRow(
+    icon: ImageVector,
+    label: String,
+    textColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = textColor.copy(alpha = 0.85f),
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CompactOpacitySlider(
+    opacity: Float,
+    activeColor: Color,
+    inactiveColor: Color,
+    onOpacityChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clamped = opacity.coerceIn(0f, 1f)
+    BoxWithConstraints(
+        modifier = modifier.height(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val isCompact = maxWidth < 56.dp
+        val canvasWidth = maxWidth.coerceAtMost(120.dp)
+
+        Canvas(
+            modifier = Modifier
+                .width(canvasWidth)
+                .height(22.dp)
+                .pointerInput(isCompact) {
+                    detectTapGestures { offset ->
+                        if (isCompact) {
+                            onOpacityChange(1f)
+                        } else {
+                            val thumbRadius = 6.dp.toPx()
+                            val usable = (size.width - 2f * thumbRadius).coerceAtLeast(1f)
+                            val fraction = ((offset.x - thumbRadius) / usable).coerceIn(0f, 1f)
+                            onOpacityChange(fraction)
+                        }
+                    }
+                }
+                .pointerInput(isCompact) {
+                    if (!isCompact) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val thumbRadius = 6.dp.toPx()
+                            val usable = (size.width - 2f * thumbRadius).coerceAtLeast(1f)
+                            val fraction = ((change.position.x - thumbRadius) / usable).coerceIn(0f, 1f)
+                            onOpacityChange(fraction)
+                        }
+                    }
+                }
+        ) {
+            val thumbRadius = 6.dp.toPx().coerceAtMost(size.width / 2f)
+            val centerY = size.height / 2f
+            val trackStart = thumbRadius
+            val trackEnd = (size.width - thumbRadius).coerceAtLeast(trackStart)
+            if (isCompact && trackEnd <= trackStart + 2f) {
+                val centerX = size.width / 2f
+                drawCircle(color = Color.White, radius = thumbRadius, center = Offset(centerX, centerY))
+                drawCircle(
+                    color = activeColor,
+                    radius = (thumbRadius - 1.5.dp.toPx()).coerceAtLeast(1f),
+                    center = Offset(centerX, centerY)
+                )
+            } else {
+                val thumbX = trackStart + (trackEnd - trackStart) * clamped
+                val strokeWidth = if (isCompact) 2.6.dp.toPx() else 3.dp.toPx()
+                drawLine(
+                    color = inactiveColor,
+                    start = Offset(trackStart, centerY),
+                    end = Offset(trackEnd, centerY),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = activeColor,
+                    start = Offset(trackStart, centerY),
+                    end = Offset(thumbX, centerY),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+                drawCircle(color = Color.White, radius = thumbRadius, center = Offset(thumbX, centerY))
+                drawCircle(
+                    color = activeColor,
+                    radius = (thumbRadius - 1.6.dp.toPx()).coerceAtLeast(1f),
+                    center = Offset(thumbX, centerY)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContrastOutlinedText(
+    text: String,
+    color: Color,
+    outlined: Boolean,
+    fontSizeSp: Float,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    overflow: TextOverflow = TextOverflow.Clip,
+    strokeWidthPx: Float = 3.2f
+) {
+    val baseStyle = TextStyle(
+        fontSize = fontSizeSp.sp,
+        fontWeight = fontWeight
+    )
+    if (!outlined) {
+        Text(
+            text = text,
+            color = color,
+            style = baseStyle,
+            maxLines = 1,
+            overflow = overflow,
+            modifier = modifier
+        )
+    } else {
+        val borderColor = outlineColorFor(color)
+        Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = text,
+                color = borderColor.copy(alpha = 0.9f),
+                style = baseStyle.copy(
+                    drawStyle = Stroke(width = strokeWidthPx, join = StrokeJoin.Round),
+                    shadow = Shadow(
+                        color = borderColor.copy(alpha = 0.8f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 5f
+                    )
+                ),
+                maxLines = 1,
+                overflow = overflow
+            )
+            Text(
+                text = text,
+                color = color,
+                style = baseStyle,
+                maxLines = 1,
+                overflow = overflow
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContrastOutlinedIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    outlined: Boolean,
+    iconSize: Dp,
+    modifier: Modifier = Modifier
+) {
+    if (!outlined) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier.size(iconSize)
+        )
+    } else {
+        val borderColor = outlineColorFor(tint).copy(alpha = 0.88f)
+        Box(
+            modifier = modifier.size(iconSize + 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(imageVector, null, tint = borderColor, modifier = Modifier.size(iconSize).offset(x = (-1).dp))
+            Icon(imageVector, null, tint = borderColor, modifier = Modifier.size(iconSize).offset(x = 1.dp))
+            Icon(imageVector, null, tint = borderColor, modifier = Modifier.size(iconSize).offset(y = (-1).dp))
+            Icon(imageVector, null, tint = borderColor, modifier = Modifier.size(iconSize).offset(y = 1.dp))
+            Icon(imageVector, contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+        }
+    }
+}
+
+@Composable
+private fun ThemePanel(
+    currentTheme: ClipboardThemeConfig,
+    language: AppLanguage,
+    onSelectTheme: (ClipboardThemeConfig) -> Unit,
+    onDrag: (dx: Float, dy: Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = remember(language) { AppLocalization.strings(language) }
+    val headerContentColor = contrastContentColor(currentTheme.header)
+    val contentColor = contrastContentColor(currentTheme.background)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(currentTheme.header)
+                .padding(horizontal = 10.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount.x, dragAmount.y)
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = strings.colorsTitle,
+                color = headerContentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = strings.backToClipboard,
+                    tint = headerContentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ClipboardThemeRepository.presets.forEach { preset ->
+                    val config = preset.config
+                    val selected = config == currentTheme
+                    val presetTextColor = contrastContentColor(config.background)
+                    val localizedPresetName = AppLocalization.presetName(preset.id, preset.name, language)
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectTheme(config) },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) config.accent else contentColor.copy(alpha = 0.25f)
+                        ),
+                        color = config.background
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(config.accent)
+                            )
+                            Text(
+                                text = localizedPresetName,
+                                color = presetTextColor,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            ColorSwatchGroup(
+                title = strings.windowBackground,
+                colors = ClipboardThemeRepository.backgroundSwatches,
+                selectedColor = currentTheme.background,
+                labelColor = contentColor,
+                onSelect = { selected ->
+                    val adjustedHeader = if (selected == Color.Black) {
+                        Color.Black
+                    } else if (selected.luminance() > 0.5f) {
+                        Color(
+                            red = (selected.red * 0.94f).coerceIn(0f, 1f),
+                            green = (selected.green * 0.94f).coerceIn(0f, 1f),
+                            blue = (selected.blue * 0.94f).coerceIn(0f, 1f),
+                            alpha = 1f
+                        )
+                    } else {
+                        Color(
+                            red = (selected.red * 0.80f).coerceIn(0f, 1f),
+                            green = (selected.green * 0.80f).coerceIn(0f, 1f),
+                            blue = (selected.blue * 0.80f).coerceIn(0f, 1f),
+                            alpha = 1f
+                        )
+                    }
+                    onSelectTheme(
+                        currentTheme.copy(
+                            background = selected,
+                            header = adjustedHeader
+                        )
+                    )
+                }
+            )
+
+            ColorSwatchGroup(
+                title = strings.itemCardLabel,
+                colors = ClipboardThemeRepository.cardSwatches,
+                selectedColor = currentTheme.card,
+                labelColor = contentColor,
+                onSelect = { selected ->
+                    onSelectTheme(
+                        currentTheme.copy(
+                            card = selected,
+                            cardText = contrastContentColor(selected)
+                        )
+                    )
+                }
+            )
+
+            ColorSwatchGroup(
+                title = strings.pinnedCardLabel,
+                colors = ClipboardThemeRepository.pinnedCardSwatches,
+                selectedColor = currentTheme.pinnedCard,
+                labelColor = contentColor,
+                onSelect = { selected ->
+                    onSelectTheme(
+                        currentTheme.copy(
+                            pinnedCard = selected,
+                            pinnedCardText = contrastContentColor(selected)
+                        )
+                    )
+                }
+            )
+
+            ColorSwatchGroup(
+                title = strings.actionButtonsLabel,
+                colors = ClipboardThemeRepository.actionSurfaceSwatches,
+                selectedColor = currentTheme.actionSurface,
+                labelColor = contentColor,
+                onSelect = { selected ->
+                    onSelectTheme(
+                        currentTheme.copy(
+                            actionSurface = selected,
+                            actionSurfaceText = contrastContentColor(selected)
+                        )
+                    )
+                }
+            )
+
+            ColorSwatchGroup(
+                title = strings.accentColorLabel,
+                colors = ClipboardThemeRepository.accentSwatches,
+                selectedColor = currentTheme.accent,
+                labelColor = contentColor,
+                onSelect = { selected ->
+                    onSelectTheme(
+                        currentTheme.copy(
+                            accent = selected,
+                            accentText = contrastContentColor(selected)
+                        )
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColorSwatchGroup(
+    title: String,
+    colors: List<Color>,
+    selectedColor: Color,
+    labelColor: Color,
+    onSelect: (Color) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            color = labelColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            colors.forEach { swatch ->
+                val isSelected = swatch == selectedColor
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .border(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) labelColor else labelColor.copy(alpha = 0.28f),
+                            shape = CircleShape
+                        )
+                        .clickable { onSelect(swatch) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutPanel(
+    themeConfig: ClipboardThemeConfig,
+    language: AppLanguage,
+    availableUpdate: UpdateInfo?,
+    checkingUpdate: Boolean,
+    downloadingUpdate: Boolean,
+    downloadProgress: Int,
+    updateFeedback: String?,
+    autoUpdateEnabled: Boolean,
+    onAutoUpdateEnabledChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: (UpdateInfo) -> Unit,
+    onDismissUpdate: () -> Unit,
+    onOpenGitHub: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onReportFeedback: () -> Unit,
+    onDrag: (dx: Float, dy: Float) -> Unit,
+    onMinimize: () -> Unit,
+    onClose: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val strings = remember(language) { AppLocalization.strings(language) }
+    val formattedVersion = remember(context, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) {
+        context.formatAppVersionNameAndCode()
+    }
+    val headerContentColor = contrastContentColor(themeConfig.header)
+    val contentColor = contrastContentColor(themeConfig.background)
+    val secondaryTextColor = contentColor.copy(alpha = 0.78f)
+
+    var historyExpanded by remember { mutableStateOf(false) }
+    var loadingHistory by remember { mutableStateOf(false) }
+    var changelogEntries by remember(language) {
+        mutableStateOf(UpdateChecker.loadCachedVersionHistory(context, language))
+    }
+
+    LaunchedEffect(historyExpanded, language) {
+        if (historyExpanded) {
+            loadingHistory = true
+            changelogEntries = UpdateChecker.fetchVersionHistory(context, language)
+            loadingHistory = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(themeConfig.background.copy(alpha = 0.96f))
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(themeConfig.header)
+                .padding(horizontal = 10.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount.x, dragAmount.y)
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = strings.aboutTitle,
+                color = headerContentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(onClick = onMinimize, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = strings.minimize,
+                        tint = headerContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.backToClipboard,
+                        tint = headerContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = strings.close,
+                        tint = CloseButtonRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_about_logo),
+                    contentDescription = strings.appLogoDesc,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(84.dp)
+                )
+                Text(
+                    text = "ClipFloat",
+                    color = contentColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${strings.versionPrefix} $formattedVersion",
+                    color = secondaryTextColor,
+                    fontSize = 12.sp
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AboutActionRow(
+                    label = strings.githubLabel,
+                    textColor = contentColor,
+                    iconTint = secondaryTextColor,
+                    onClick = onOpenGitHub,
+                    leadingIcon = { tint -> GitHubOutlineIcon(tint = tint) }
+                )
+
+                AboutActionRow(
+                    label = strings.sendFeedbackLabel,
+                    textColor = contentColor,
+                    iconTint = secondaryTextColor,
+                    onClick = onReportFeedback,
+                    vector = Icons.Outlined.Email
+                )
+
+                AboutActionRow(
+                    label = strings.privacyPolicyLabel,
+                    textColor = contentColor,
+                    iconTint = secondaryTextColor,
+                    onClick = onOpenPrivacyPolicy,
+                    vector = Icons.Outlined.Policy
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onAutoUpdateEnabledChange(!autoUpdateEnabled) }
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.autoCheckLabel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = contentColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = autoUpdateEnabled,
+                        onCheckedChange = onAutoUpdateEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = contrastContentColor(themeConfig.accent),
+                            checkedTrackColor = themeConfig.accent
+                        )
+                    )
+                }
+
+                AboutActionRow(
+                    label = when {
+                        downloadingUpdate -> String.format(strings.downloadingUpdateFormat, downloadProgress)
+                        checkingUpdate -> strings.checkingUpdatesLabel
+                        else -> strings.checkUpdateLabel
+                    },
+                    textColor = contentColor,
+                    iconTint = secondaryTextColor,
+                    enabled = !checkingUpdate && !downloadingUpdate,
+                    onClick = onCheckUpdate,
+                    vector = Icons.Outlined.SystemUpdate
+                )
+            }
+
+            if (availableUpdate != null && !downloadingUpdate) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(themeConfig.accent.copy(alpha = 0.22f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = String.format(strings.newVersionFormat, availableUpdate.latestVersion),
+                        color = contentColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = strings.updateAction,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = themeConfig.accent,
+                            modifier = Modifier
+                                .clickable { onInstallUpdate(availableUpdate) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = strings.ignoreAction,
+                            fontSize = 12.sp,
+                            color = secondaryTextColor,
+                            modifier = Modifier
+                                .clickable { onDismissUpdate() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            if (updateFeedback != null) {
+                Text(
+                    text = updateFeedback,
+                    fontSize = 12.sp,
+                    color = themeConfig.accent
+                )
+            }
+
+            HorizontalDivider(color = contentColor.copy(alpha = 0.20f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { historyExpanded = !historyExpanded }
+                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.versionHistoryTitle,
+                    color = contentColor,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                Icon(
+                    imageVector = if (historyExpanded) {
+                        Icons.Default.ExpandLess
+                    } else {
+                        Icons.Default.ExpandMore
+                    },
+                    contentDescription = strings.versionHistoryTitle,
+                    tint = secondaryTextColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            if (historyExpanded) {
+                if (loadingHistory) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = themeConfig.accent
+                        )
+                        Text(
+                            text = strings.loadingVersionHistory,
+                            color = secondaryTextColor,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                changelogEntries.forEach { entry ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = entry.version,
+                            color = contentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        entry.notes.forEach { note ->
+                            Text(
+                                text = "• $note",
+                                color = secondaryTextColor,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.amsi72),
+                    contentDescription = "Amsi72",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                )
+                Text(
+                    text = strings.madeWithLoveForCommunityBy,
+                    color = contentColor,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "AMSI72",
+                    color = contentColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    color = contentColor.copy(alpha = 0.55f)
+                )
+                Text(
+                    text = "© 2026 Amsi72.",
+                    color = secondaryTextColor,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = strings.allRightsReserved,
+                    color = secondaryTextColor,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutActionRow(
+    label: String,
+    textColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    vector: ImageVector? = null,
+    leadingIcon: (@Composable (Color) -> Unit)? = null
+) {
+    val effectiveTextColor = if (enabled) textColor else textColor.copy(alpha = 0.45f)
+    val effectiveIconTint = if (enabled) iconTint else iconTint.copy(alpha = 0.45f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon(effectiveIconTint)
+        } else if (vector != null) {
+            Icon(
+                imageVector = vector,
+                contentDescription = null,
+                tint = effectiveIconTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = effectiveTextColor
+        )
+    }
+}
+
+@Composable
+private fun GitHubOutlineIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
+        val path = Path().apply {
+            moveTo(w * 0.36f, h * 0.86f)
+            lineTo(w * 0.36f, h * 0.72f)
+            cubicTo(w * 0.22f, h * 0.75f, w * 0.19f, h * 0.65f, w * 0.19f, h * 0.65f)
+            cubicTo(w * 0.16f, h * 0.59f, w * 0.13f, h * 0.57f, w * 0.13f, h * 0.57f)
+            moveTo(w * 0.36f, h * 0.72f)
+            cubicTo(w * 0.24f, h * 0.69f, w * 0.20f, h * 0.59f, w * 0.20f, h * 0.48f)
+            cubicTo(w * 0.20f, h * 0.41f, w * 0.23f, h * 0.35f, w * 0.27f, h * 0.31f)
+            lineTo(w * 0.25f, h * 0.19f)
+            lineTo(w * 0.37f, h * 0.24f)
+            cubicTo(w * 0.45f, h * 0.22f, w * 0.55f, h * 0.22f, w * 0.63f, h * 0.24f)
+            lineTo(w * 0.75f, h * 0.19f)
+            lineTo(w * 0.73f, h * 0.31f)
+            cubicTo(w * 0.77f, h * 0.35f, w * 0.80f, h * 0.41f, w * 0.80f, h * 0.48f)
+            cubicTo(w * 0.80f, h * 0.59f, w * 0.76f, h * 0.69f, w * 0.64f, h * 0.72f)
+            lineTo(w * 0.64f, h * 0.86f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
+    }
+}
