@@ -1,5 +1,9 @@
 # Version History — ClipFloat
 
+## v1.2
+- Password/biometric lock is now restricted strictly to notes marked with a lock; opening the app no longer asks for authentication.
+- Integrated a simple plain-text (.txt) editor to create, list, open, edit, save locally, and open/export .txt files on the device.
+
 ## v1.1
 - Added password and biometric protection for copied items, with options to lock the full list on open or protect individual items.
 - Added the "Support the project" screen in the menu with Pix (quick key copy) and Mercado Pago contribution options.

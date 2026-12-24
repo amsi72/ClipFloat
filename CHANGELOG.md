@@ -1,5 +1,9 @@
 # Histórico de Versões — ClipFloat
 
+## v1.2
+- Bloqueio por senha/biometria restrito apenas às notas marcadas com cadeado; o aplicativo agora abre diretamente sem exigir autenticação.
+- Integrado editor de texto simples (.txt) para criar, listar, abrir, editar, salvar localmente e exportar/abrir arquivos .txt do aparelho.
+
 ## v1.1
 - Adicionada proteção por senha e biometria para os itens copiados, com opção de bloquear toda a lista ao abrir ou proteger itens individuais.
 - Adicionada a tela "Apoiar o projeto" no menu com opções de contribuição via Pix (cópia rápida da chave) e Mercado Pago.

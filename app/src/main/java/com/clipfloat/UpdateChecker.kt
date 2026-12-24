@@ -395,6 +395,13 @@ object UpdateChecker {
     fun defaultVersionHistory(language: AppLanguage): List<VersionHistoryEntry> = when (language) {
         AppLanguage.PT -> listOf(
             VersionHistoryEntry(
+                "v1.2",
+                listOf(
+                    "Bloqueio por senha/biometria restrito apenas às notas marcadas com cadeado; o aplicativo agora abre diretamente sem exigir autenticação.",
+                    "Integrado editor de texto simples (.txt) para criar, listar, abrir, editar, salvar localmente e exportar/abrir arquivos .txt do aparelho."
+                )
+            ),
+            VersionHistoryEntry(
                 "v1.1",
                 listOf(
                     "Adicionada proteção por senha e biometria para os itens copiados, com opção de bloquear toda a lista ao abrir ou proteger itens individuais.",
@@ -415,6 +422,13 @@ object UpdateChecker {
 
         AppLanguage.EN -> listOf(
             VersionHistoryEntry(
+                "v1.2",
+                listOf(
+                    "Password/biometric lock is now restricted strictly to notes marked with a lock; opening the app no longer asks for authentication.",
+                    "Integrated a simple plain-text (.txt) editor to create, list, open, edit, save locally, and open/export .txt files on the device."
+                )
+            ),
+            VersionHistoryEntry(
                 "v1.1",
                 listOf(
                     "Added password and biometric protection for copied items, with options to lock the full list on open or protect individual items.",
@@ -434,6 +448,13 @@ object UpdateChecker {
         )
 
         AppLanguage.ES -> listOf(
+            VersionHistoryEntry(
+                "v1.2",
+                listOf(
+                    "El bloqueo por contraseña/biometría ahora se aplica solo a las notas marcadas con candado; la app se abre directamente sin pedir autenticación.",
+                    "Integrado un editor de texto simple (.txt) para crear, listar, abrir, editar, guardar localmente y abrir/exportar archivos .txt del dispositivo."
+                )
+            ),
             VersionHistoryEntry(
                 "v1.1",
                 listOf(

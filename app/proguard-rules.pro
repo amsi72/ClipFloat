@@ -4,6 +4,7 @@
 -keep public class com.clipfloat.MainActivity { *; }
 -keep public class com.clipfloat.PanelCloseActivity { *; }
 -keep public class com.clipfloat.BiometricAuthActivity { *; }
+-keep public class com.clipfloat.TxtFileBridgeActivity { *; }
 -keep public class com.clipfloat.FloatingClipboardService { *; }
 -keep public class com.clipfloat.ClipboardTileService { *; }
 -keep public class com.clipfloat.UpdateInstallReceiver { *; }

@@ -16,7 +16,6 @@ import javax.crypto.spec.PBEKeySpec
 data class SecuritySettings(
     val enabled: Boolean = false,
     val biometricEnabled: Boolean = false,
-    val lockOnOpen: Boolean = true,
     val hasPassword: Boolean = false
 )
 
@@ -30,7 +29,6 @@ object SecurityManager {
     private const val PREFS_NAME = "clipfloat_security_prefs"
     private const val KEY_ENABLED = "protection_enabled"
     private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
-    private const val KEY_LOCK_ON_OPEN = "lock_on_open"
     private const val KEY_PASSWORD_HASH = "password_hash_v1"
     private const val KEY_PASSWORD_SALT = "password_salt_v1"
     private const val PBKDF2_ITERATIONS = 12000
@@ -61,11 +59,9 @@ object SecurityManager {
             !prefs.getString(KEY_PASSWORD_SALT, null).isNullOrBlank()
         val enabled = prefs.getBoolean(KEY_ENABLED, false) && hasPassword
         val biometricEnabled = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false) && enabled
-        val lockOnOpen = prefs.getBoolean(KEY_LOCK_ON_OPEN, true)
         return SecuritySettings(
             enabled = enabled,
             biometricEnabled = biometricEnabled,
-            lockOnOpen = lockOnOpen,
             hasPassword = hasPassword
         )
     }
@@ -73,8 +69,7 @@ object SecurityManager {
     fun enableWithPassword(
         context: Context,
         password: String,
-        biometricEnabled: Boolean,
-        lockOnOpen: Boolean
+        biometricEnabled: Boolean
     ): SecuritySettings {
         val salt = generateSalt()
         val hash = hashPassword(password, salt)
@@ -86,7 +81,6 @@ object SecurityManager {
             .edit()
             .putBoolean(KEY_ENABLED, true)
             .putBoolean(KEY_BIOMETRIC_ENABLED, canUseBiometric)
-            .putBoolean(KEY_LOCK_ON_OPEN, lockOnOpen)
             .putString(KEY_PASSWORD_SALT, saltB64)
             .putString(KEY_PASSWORD_HASH, hashB64)
             .apply()
@@ -94,10 +88,9 @@ object SecurityManager {
         return loadSettings(context)
     }
 
-    fun updateOptions(
+    fun updateBiometricOption(
         context: Context,
-        biometricEnabled: Boolean,
-        lockOnOpen: Boolean
+        biometricEnabled: Boolean
     ): SecuritySettings {
         val current = loadSettings(context)
         if (!current.enabled) return current
@@ -105,7 +98,6 @@ object SecurityManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BIOMETRIC_ENABLED, canUseBiometric)
-            .putBoolean(KEY_LOCK_ON_OPEN, lockOnOpen)
             .apply()
         return loadSettings(context)
     }

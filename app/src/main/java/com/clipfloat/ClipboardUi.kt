@@ -48,15 +48,20 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
@@ -120,6 +125,7 @@ private val MercadoPagoActionColor = Color(0xFF009EE3)
 
 private enum class ActiveOverlayPanel {
     NONE,
+    TXT_EDITOR,
     THEME,
     SECURITY,
     SUPPORT,
@@ -208,8 +214,16 @@ fun FloatingClipboardContent(
     statusBanner: String?,
     securitySettings: SecuritySettings,
     biometricAvailable: Boolean,
-    isVaultLocked: Boolean,
+    unlockedItemIds: Set<String>,
+    pendingUnlockItemId: String?,
     unlockError: String?,
+    localTxtFiles: List<LocalTxtFile>,
+    txtFileName: String,
+    txtContent: String,
+    txtIsExternal: Boolean,
+    txtIsDirty: Boolean,
+    txtFeedback: String?,
+    txtCopied: Boolean,
     onCopyItem: (ClipItem) -> Unit,
     onCopyPixKey: () -> Unit,
     onOpenMercadoPago: () -> Unit,
@@ -220,13 +234,24 @@ fun FloatingClipboardContent(
     onDeleteItem: (String) -> Unit,
     onClearUnpinned: () -> Unit,
     onCaptureClipboard: () -> Unit,
-    onEnableProtection: (password: String, biometricEnabled: Boolean, lockOnOpen: Boolean) -> Unit,
-    onUpdateSecurityOptions: (biometricEnabled: Boolean, lockOnOpen: Boolean) -> Unit,
+    onEnableProtection: (password: String, biometricEnabled: Boolean) -> Unit,
+    onUpdateBiometricOption: (biometricEnabled: Boolean) -> Unit,
     onDisableProtection: () -> Unit,
-    onUnlockWithPassword: (String) -> Unit,
+    onRequestNoteUnlock: (String) -> Unit,
+    onDismissNoteUnlock: () -> Unit,
+    onUnlockNoteWithPassword: (String) -> Unit,
     onRequestBiometricUnlock: () -> Unit,
-    onLockVaultNow: () -> Unit,
+    onRelockRevealedNotes: () -> Unit,
     onClearUnlockError: () -> Unit,
+    onNewTxtFile: () -> Unit,
+    onTxtFileNameChange: (String) -> Unit,
+    onTxtContentChange: (String) -> Unit,
+    onSaveTxtFile: () -> Unit,
+    onOpenLocalTxtFile: (String) -> Unit,
+    onDeleteLocalTxtFile: (String) -> Unit,
+    onRequestOpenExternalTxt: () -> Unit,
+    onRequestExportExternalTxt: () -> Unit,
+    onCopyTxtContent: () -> Unit,
     onTextInputActiveChange: (Boolean) -> Unit,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onBubbleDragStart: () -> Unit,
@@ -292,7 +317,7 @@ fun FloatingClipboardContent(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (securitySettings.enabled) Icons.Default.Lock else Icons.Default.ContentPaste,
+                    imageVector = Icons.Default.ContentPaste,
                     contentDescription = strings.openClipboard,
                     tint = themeConfig.accent,
                     modifier = Modifier.size(28.dp)
@@ -309,31 +334,24 @@ fun FloatingClipboardContent(
     var searchQuery by remember { mutableStateOf("") }
     var editorModal by remember { mutableStateOf<EditorModalState?>(null) }
     var clearConfirmVisible by remember { mutableStateOf(false) }
-    var unlockPromptVisible by remember { mutableStateOf(false) }
-
-    val fullListLocked = securitySettings.enabled && securitySettings.lockOnOpen && isVaultLocked
-
-    LaunchedEffect(isVaultLocked) {
-        if (!isVaultLocked) {
-            unlockPromptVisible = false
-        }
-    }
+    var pendingProtectItemId by remember { mutableStateOf<String?>(null) }
 
     val textInputNeeded = (activePanel == ActiveOverlayPanel.NONE &&
-        (editorModal != null || searchVisible || fullListLocked || unlockPromptVisible)) ||
-        activePanel == ActiveOverlayPanel.SECURITY
+        (editorModal != null || searchVisible || pendingUnlockItemId != null)) ||
+        activePanel == ActiveOverlayPanel.SECURITY ||
+        activePanel == ActiveOverlayPanel.TXT_EDITOR
 
     LaunchedEffect(textInputNeeded) {
         onTextInputActiveChange(textInputNeeded)
     }
 
-    val filteredItems = remember(items, searchQuery, securitySettings.enabled, isVaultLocked) {
+    val filteredItems = remember(items, searchQuery, securitySettings.enabled, unlockedItemIds) {
         val q = searchQuery.trim()
         if (q.isEmpty()) {
             items
         } else {
             items.filter { item ->
-                val isItemMasked = securitySettings.enabled && isVaultLocked && item.locked
+                val isItemMasked = securitySettings.enabled && item.locked && item.id !in unlockedItemIds
                 !isItemMasked && item.text.contains(q, ignoreCase = true)
             }
         }
@@ -345,8 +363,7 @@ fun FloatingClipboardContent(
         activePanel == ActiveOverlayPanel.NONE &&
         editorModal == null &&
         !clearConfirmVisible &&
-        !fullListLocked &&
-        !unlockPromptVisible
+        pendingUnlockItemId == null
     ) {
         windowAlpha
     } else {
@@ -453,7 +470,7 @@ fun FloatingClipboardContent(
                                         searchVisible = false
                                         editorModal = null
                                         clearConfirmVisible = false
-                                        unlockPromptVisible = false
+                                        onDismissNoteUnlock()
                                         onMinimize()
                                     },
                                     modifier = Modifier.size(28.dp)
@@ -484,371 +501,401 @@ fun FloatingClipboardContent(
                             }
                         }
 
-                        if (fullListLocked) {
-                            LockedVaultView(
-                                themeConfig = themeConfig,
-                                strings = strings,
-                                biometricEnabled = securitySettings.biometricEnabled && biometricAvailable,
-                                unlockError = unlockError,
-                                onUnlockWithPassword = onUnlockWithPassword,
-                                onRequestBiometricUnlock = onRequestBiometricUnlock,
-                                onClearError = onClearUnlockError,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            )
-                        } else {
-                            // Barra de ações do gerenciador
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(themeConfig.actionSurface.copy(alpha = windowAlpha.coerceAtLeast(0.18f)))
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                        // Barra de ações do gerenciador (app abre diretamente sem bloqueio)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(themeConfig.actionSurface.copy(alpha = windowAlpha.coerceAtLeast(0.18f)))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.Center
-                                ) {
+                                ContrastOutlinedText(
+                                    text = String.format(strings.itemsCountFormat, items.size),
+                                    color = effectiveActionText,
+                                    outlined = hasTransparency,
+                                    fontSizeSp = 11.5f,
+                                    fontWeight = FontWeight.SemiBold,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (pinnedCount > 0) {
                                     ContrastOutlinedText(
-                                        text = String.format(strings.itemsCountFormat, items.size),
-                                        color = effectiveActionText,
+                                        text = String.format(strings.pinnedCountFormat, pinnedCount),
+                                        color = if (hasTransparency) effectiveActionText else themeConfig.accent,
                                         outlined = hasTransparency,
-                                        fontSizeSp = 11.5f,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontSizeSp = 10f,
+                                        fontWeight = FontWeight.Medium,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (pinnedCount > 0) {
-                                        ContrastOutlinedText(
-                                            text = String.format(strings.pinnedCountFormat, pinnedCount),
-                                            color = if (hasTransparency) effectiveActionText else themeConfig.accent,
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                if (securitySettings.enabled && unlockedItemIds.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            menuExpanded = false
+                                            onRelockRevealedNotes()
+                                        },
+                                        modifier = Modifier.size(29.dp)
+                                    ) {
+                                        ContrastOutlinedIcon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = strings.relockNotesDesc,
+                                            tint = themeConfig.accent,
                                             outlined = hasTransparency,
-                                            fontSizeSp = 10f,
-                                            fontWeight = FontWeight.Medium,
-                                            overflow = TextOverflow.Ellipsis
+                                            iconSize = 16.dp
                                         )
                                     }
                                 }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        languageSubmenuOpen = false
+                                        activePanel = ActiveOverlayPanel.TXT_EDITOR
+                                    },
+                                    modifier = Modifier.size(29.dp)
                                 ) {
-                                    if (securitySettings.enabled) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = strings.openTxtEditorDesc,
+                                        tint = effectiveActionText,
+                                        outlined = hasTransparency,
+                                        iconSize = 17.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        onCaptureClipboard()
+                                    },
+                                    modifier = Modifier.size(29.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.ContentPaste,
+                                        contentDescription = strings.captureClipboardDesc,
+                                        tint = effectiveActionText,
+                                        outlined = hasTransparency,
+                                        iconSize = 17.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        editorModal = EditorModalState(
+                                            editingItemId = null,
+                                            initialText = "",
+                                            initialPinned = false,
+                                            initialLocked = false
+                                        )
+                                    },
+                                    modifier = Modifier.size(29.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = strings.addItemDesc,
+                                        tint = themeConfig.accent,
+                                        outlined = hasTransparency,
+                                        iconSize = 19.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        searchVisible = !searchVisible
+                                        if (!searchVisible) searchQuery = ""
+                                    },
+                                    modifier = Modifier.size(29.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = strings.searchItemsDesc,
+                                        tint = if (searchVisible) themeConfig.accent else effectiveActionText,
+                                        outlined = hasTransparency,
+                                        iconSize = 17.dp
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        menuExpanded = false
+                                        if (unpinnedCount > 0) {
+                                            clearConfirmVisible = true
+                                        }
+                                    },
+                                    enabled = unpinnedCount > 0,
+                                    modifier = Modifier.size(29.dp)
+                                ) {
+                                    ContrastOutlinedIcon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = strings.clearUnpinnedDesc,
+                                        tint = if (unpinnedCount > 0) {
+                                            effectiveActionText
+                                        } else {
+                                            effectiveActionText.copy(alpha = 0.35f)
+                                        },
+                                        outlined = hasTransparency && unpinnedCount > 0,
+                                        iconSize = 18.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (statusBanner != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                color = themeConfig.accent.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, themeConfig.accent.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = statusBanner,
+                                    color = backgroundContentColor,
+                                    fontSize = 11.5f.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (searchVisible) {
+                            val searchFocusRequester = remember { FocusRequester() }
+                            LaunchedEffect(Unit) {
+                                runCatching { searchFocusRequester.requestFocus() }
+                            }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFocusRequester),
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        text = strings.searchPlaceholder,
+                                        fontSize = 12.sp,
+                                        color = backgroundContentColor.copy(alpha = 0.6f)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
                                         IconButton(
-                                            onClick = {
-                                                menuExpanded = false
-                                                if (isVaultLocked) {
-                                                    unlockPromptVisible = true
-                                                } else {
-                                                    searchVisible = false
-                                                    editorModal = null
-                                                    onLockVaultNow()
-                                                }
-                                            },
-                                            modifier = Modifier.size(30.dp)
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.size(24.dp)
                                         ) {
-                                            ContrastOutlinedIcon(
-                                                imageVector = if (isVaultLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                contentDescription = if (isVaultLocked) strings.unlockVaultDesc else strings.lockNowDesc,
-                                                tint = themeConfig.accent,
-                                                outlined = hasTransparency,
-                                                iconSize = 17.dp
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = strings.close,
+                                                tint = backgroundContentColor,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
+                                },
+                                textStyle = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = backgroundContentColor
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = themeConfig.accent,
+                                    unfocusedBorderColor = backgroundContentColor.copy(alpha = 0.28f),
+                                    focusedContainerColor = themeConfig.card.copy(alpha = 0.85f),
+                                    unfocusedContainerColor = themeConfig.card.copy(alpha = 0.72f),
+                                    cursorColor = themeConfig.accent
+                                )
+                            )
+                        }
 
-                                    IconButton(
-                                        onClick = {
-                                            menuExpanded = false
-                                            onCaptureClipboard()
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        ContrastOutlinedIcon(
-                                            imageVector = Icons.Default.ContentPaste,
-                                            contentDescription = strings.captureClipboardDesc,
-                                            tint = effectiveActionText,
-                                            outlined = hasTransparency,
-                                            iconSize = 17.dp
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            menuExpanded = false
-                                            editorModal = EditorModalState(
-                                                editingItemId = null,
-                                                initialText = "",
-                                                initialPinned = false,
-                                                initialLocked = false
-                                            )
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        ContrastOutlinedIcon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = strings.addItemDesc,
-                                            tint = themeConfig.accent,
-                                            outlined = hasTransparency,
-                                            iconSize = 19.dp
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            menuExpanded = false
-                                            searchVisible = !searchVisible
-                                            if (!searchVisible) searchQuery = ""
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        ContrastOutlinedIcon(
-                                            imageVector = Icons.Default.Search,
-                                            contentDescription = strings.searchItemsDesc,
-                                            tint = if (searchVisible) themeConfig.accent else effectiveActionText,
-                                            outlined = hasTransparency,
-                                            iconSize = 17.dp
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            menuExpanded = false
-                                            if (unpinnedCount > 0) {
-                                                clearConfirmVisible = true
-                                            }
-                                        },
-                                        enabled = unpinnedCount > 0,
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        ContrastOutlinedIcon(
-                                            imageVector = Icons.Default.DeleteSweep,
-                                            contentDescription = strings.clearUnpinnedDesc,
-                                            tint = if (unpinnedCount > 0) {
-                                                effectiveActionText
-                                            } else {
-                                                effectiveActionText.copy(alpha = 0.35f)
-                                            },
-                                            outlined = hasTransparency && unpinnedCount > 0,
-                                            iconSize = 18.dp
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (statusBanner != null) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = themeConfig.accent.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, themeConfig.accent.copy(alpha = 0.45f))
+                        // Lista principal de notas/itens
+                        if (filteredItems.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = statusBanner,
-                                        color = backgroundContentColor,
-                                        fontSize = 11.5f.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    Icon(
+                                        imageVector = Icons.Default.ContentPaste,
+                                        contentDescription = null,
+                                        tint = backgroundContentColor.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(34.dp)
                                     )
-                                }
-                            }
-
-                            if (searchVisible) {
-                                val searchFocusRequester = remember { FocusRequester() }
-                                LaunchedEffect(Unit) {
-                                    runCatching { searchFocusRequester.requestFocus() }
-                                }
-                                OutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(searchFocusRequester),
-                                    singleLine = true,
-                                    placeholder = {
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) {
+                                            strings.emptySearchTitle
+                                        } else {
+                                            strings.emptyListTitle
+                                        },
+                                        color = backgroundContentColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (searchQuery.isBlank()) {
                                         Text(
-                                            text = strings.searchPlaceholder,
-                                            fontSize = 12.sp,
-                                            color = backgroundContentColor.copy(alpha = 0.6f)
+                                            text = strings.emptyListSubtitle,
+                                            color = backgroundContentColor.copy(alpha = 0.72f),
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            textAlign = TextAlign.Center
                                         )
-                                    },
-                                    trailingIcon = {
-                                        if (searchQuery.isNotEmpty()) {
-                                            IconButton(
-                                                onClick = { searchQuery = "" },
-                                                modifier = Modifier.size(24.dp)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Button(
+                                                onClick = onCaptureClipboard,
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = themeConfig.accent,
+                                                    contentColor = themeConfig.accentText
+                                                )
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = strings.close,
-                                                    tint = backgroundContentColor,
-                                                    modifier = Modifier.size(16.dp)
+                                                Text(
+                                                    text = strings.captureNowAction,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    editorModal = EditorModalState(
+                                                        editingItemId = null,
+                                                        initialText = "",
+                                                        initialPinned = false,
+                                                        initialLocked = false
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                border = BorderStroke(1.dp, backgroundContentColor.copy(alpha = 0.35f))
+                                            ) {
+                                                Text(
+                                                    text = strings.addManualAction,
+                                                    color = backgroundContentColor,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium
                                                 )
                                             }
                                         }
-                                    },
-                                    textStyle = TextStyle(
-                                        fontSize = 13.sp,
-                                        color = backgroundContentColor
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = themeConfig.accent,
-                                        unfocusedBorderColor = backgroundContentColor.copy(alpha = 0.28f),
-                                        focusedContainerColor = themeConfig.card.copy(alpha = 0.85f),
-                                        unfocusedContainerColor = themeConfig.card.copy(alpha = 0.72f),
-                                        cursorColor = themeConfig.accent
-                                    )
-                                )
-                            }
-
-                            // Lista principal de itens
-                            if (filteredItems.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContentPaste,
-                                            contentDescription = null,
-                                            tint = backgroundContentColor.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(34.dp)
-                                        )
-                                        Text(
-                                            text = if (searchQuery.isNotBlank()) {
-                                                strings.emptySearchTitle
-                                            } else {
-                                                strings.emptyListTitle
-                                            },
-                                            color = backgroundContentColor,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        if (searchQuery.isBlank()) {
-                                            Text(
-                                                text = strings.emptyListSubtitle,
-                                                color = backgroundContentColor.copy(alpha = 0.72f),
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp,
-                                                textAlign = TextAlign.Center
-                                            )
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Button(
-                                                    onClick = onCaptureClipboard,
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = themeConfig.accent,
-                                                        contentColor = themeConfig.accentText
-                                                    )
-                                                ) {
-                                                    Text(
-                                                        text = strings.captureNowAction,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        editorModal = EditorModalState(
-                                                            editingItemId = null,
-                                                            initialText = "",
-                                                            initialPinned = false,
-                                                            initialLocked = false
-                                                        )
-                                                    },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    border = BorderStroke(1.dp, backgroundContentColor.copy(alpha = 0.35f))
-                                                ) {
-                                                    Text(
-                                                        text = strings.addManualAction,
-                                                        color = backgroundContentColor,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    contentPadding = PaddingValues(bottom = 4.dp)
-                                ) {
-                                    items(items = filteredItems, key = { it.id }) { item ->
-                                        val isItemMasked = securitySettings.enabled && isVaultLocked && item.locked
-                                        ClipItemCard(
-                                            item = item,
-                                            isCopied = copiedItemId == item.id,
-                                            isMasked = isItemMasked,
-                                            protectionEnabled = securitySettings.enabled,
-                                            themeConfig = themeConfig,
-                                            cardAlpha = windowAlpha,
-                                            hasTransparency = hasTransparency,
-                                            effectiveTextColor = if (item.pinned) effectivePinnedText else effectiveCardText,
-                                            strings = strings,
-                                            onCopy = {
-                                                if (isItemMasked) {
-                                                    unlockPromptVisible = true
-                                                } else {
-                                                    onCopyItem(item)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(bottom = 4.dp)
+                            ) {
+                                items(items = filteredItems, key = { it.id }) { item ->
+                                    val isItemMasked = securitySettings.enabled &&
+                                        item.locked &&
+                                        item.id !in unlockedItemIds
+                                    ClipItemCard(
+                                        item = item,
+                                        isCopied = copiedItemId == item.id,
+                                        isMasked = isItemMasked,
+                                        protectionEnabled = securitySettings.enabled,
+                                        themeConfig = themeConfig,
+                                        cardAlpha = windowAlpha,
+                                        hasTransparency = hasTransparency,
+                                        effectiveTextColor = if (item.pinned) effectivePinnedText else effectiveCardText,
+                                        strings = strings,
+                                        onCopy = {
+                                            if (isItemMasked) {
+                                                onRequestNoteUnlock(item.id)
+                                            } else {
+                                                onCopyItem(item)
+                                            }
+                                        },
+                                        onTogglePin = { onTogglePin(item.id) },
+                                        onToggleLock = {
+                                            when {
+                                                !securitySettings.enabled -> {
+                                                    pendingProtectItemId = item.id
+                                                    activePanel = ActiveOverlayPanel.SECURITY
                                                 }
-                                            },
-                                            onTogglePin = { onTogglePin(item.id) },
-                                            onToggleLock = {
-                                                if (isItemMasked) {
-                                                    unlockPromptVisible = true
-                                                } else {
+                                                isItemMasked -> {
+                                                    onRequestNoteUnlock(item.id)
+                                                }
+                                                else -> {
                                                     onToggleItemLock(item.id)
                                                 }
-                                            },
-                                            onEdit = {
-                                                if (isItemMasked) {
-                                                    unlockPromptVisible = true
-                                                } else {
-                                                    editorModal = EditorModalState(
-                                                        editingItemId = item.id,
-                                                        initialText = item.text,
-                                                        initialPinned = item.pinned,
-                                                        initialLocked = item.locked
-                                                    )
-                                                }
-                                            },
-                                            onDelete = {
-                                                if (isItemMasked) {
-                                                    unlockPromptVisible = true
-                                                } else {
-                                                    onDeleteItem(item.id)
-                                                }
                                             }
-                                        )
-                                    }
+                                        },
+                                        onEdit = {
+                                            if (isItemMasked) {
+                                                onRequestNoteUnlock(item.id)
+                                            } else {
+                                                editorModal = EditorModalState(
+                                                    editingItemId = item.id,
+                                                    initialText = item.text,
+                                                    initialPinned = item.pinned,
+                                                    initialLocked = item.locked
+                                                )
+                                            }
+                                        },
+                                        onDelete = {
+                                            if (isItemMasked) {
+                                                onRequestNoteUnlock(item.id)
+                                            } else {
+                                                onDeleteItem(item.id)
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
+                }
+
+                ActiveOverlayPanel.TXT_EDITOR -> {
+                    TxtEditorPanel(
+                        themeConfig = themeConfig,
+                        language = language,
+                        localFiles = localTxtFiles,
+                        fileName = txtFileName,
+                        content = txtContent,
+                        isExternal = txtIsExternal,
+                        isDirty = txtIsDirty,
+                        feedback = txtFeedback,
+                        copied = txtCopied,
+                        onNewFile = onNewTxtFile,
+                        onFileNameChange = onTxtFileNameChange,
+                        onContentChange = onTxtContentChange,
+                        onSaveFile = onSaveTxtFile,
+                        onOpenLocalFile = onOpenLocalTxtFile,
+                        onDeleteLocalFile = onDeleteLocalTxtFile,
+                        onRequestOpenExternal = onRequestOpenExternalTxt,
+                        onRequestExportExternal = onRequestExportExternalTxt,
+                        onCopyContent = onCopyTxtContent,
+                        onDrag = onDrag,
+                        onDismiss = { activePanel = ActiveOverlayPanel.NONE }
+                    )
                 }
 
                 ActiveOverlayPanel.THEME -> {
@@ -867,11 +914,27 @@ fun FloatingClipboardContent(
                         language = language,
                         securitySettings = securitySettings,
                         biometricAvailable = biometricAvailable,
-                        onEnableProtection = onEnableProtection,
-                        onUpdateSecurityOptions = onUpdateSecurityOptions,
-                        onDisableProtection = onDisableProtection,
+                        onEnableProtection = { password, biometric ->
+                            onEnableProtection(password, biometric)
+                            val targetId = pendingProtectItemId
+                            if (targetId != null) {
+                                val targetItem = items.firstOrNull { it.id == targetId }
+                                if (targetItem != null && !targetItem.locked) {
+                                    onToggleItemLock(targetId)
+                                }
+                                pendingProtectItemId = null
+                            }
+                        },
+                        onUpdateBiometricOption = onUpdateBiometricOption,
+                        onDisableProtection = {
+                            pendingProtectItemId = null
+                            onDisableProtection()
+                        },
                         onDrag = onDrag,
-                        onDismiss = { activePanel = ActiveOverlayPanel.NONE }
+                        onDismiss = {
+                            pendingProtectItemId = null
+                            activePanel = ActiveOverlayPanel.NONE
+                        }
                     )
                 }
 
@@ -945,6 +1008,17 @@ fun FloatingClipboardContent(
                     if (!languageSubmenuOpen) {
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             OverlayMenuOptionRow(
+                                icon = Icons.Outlined.Description,
+                                label = strings.menuTxtEditor,
+                                textColor = menuTextColor,
+                                onClick = {
+                                    menuExpanded = false
+                                    languageSubmenuOpen = false
+                                    activePanel = ActiveOverlayPanel.TXT_EDITOR
+                                }
+                            )
+                            HorizontalDivider(color = menuDividerColor)
+                            OverlayMenuOptionRow(
                                 icon = Icons.Outlined.Palette,
                                 label = strings.menuColors,
                                 textColor = menuTextColor,
@@ -962,11 +1036,7 @@ fun FloatingClipboardContent(
                                 onClick = {
                                     menuExpanded = false
                                     languageSubmenuOpen = false
-                                    if (fullListLocked) {
-                                        unlockPromptVisible = true
-                                    } else {
-                                        activePanel = ActiveOverlayPanel.SECURITY
-                                    }
+                                    activePanel = ActiveOverlayPanel.SECURITY
                                 }
                             )
                             HorizontalDivider(color = menuDividerColor)
@@ -1064,8 +1134,8 @@ fun FloatingClipboardContent(
             }
         }
 
-        // Modal interno de desbloqueio (para itens individuais protegidos)
-        if (unlockPromptVisible && !fullListLocked && activePanel == ActiveOverlayPanel.NONE) {
+        // Modal interno de desbloqueio (exibido apenas ao tocar em uma nota marcada com cadeado)
+        if (pendingUnlockItemId != null && activePanel == ActiveOverlayPanel.NONE) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1074,10 +1144,7 @@ fun FloatingClipboardContent(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {
-                            unlockPromptVisible = false
-                            onClearUnlockError()
-                        }
+                        onClick = onDismissNoteUnlock
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -1100,10 +1167,7 @@ fun FloatingClipboardContent(
                             horizontalArrangement = Arrangement.End
                         ) {
                             IconButton(
-                                onClick = {
-                                    unlockPromptVisible = false
-                                    onClearUnlockError()
-                                },
+                                onClick = onDismissNoteUnlock,
                                 modifier = Modifier.size(26.dp)
                             ) {
                                 Icon(
@@ -1114,12 +1178,12 @@ fun FloatingClipboardContent(
                                 )
                             }
                         }
-                        LockedVaultView(
+                        LockedNoteUnlockView(
                             themeConfig = themeConfig,
                             strings = strings,
                             biometricEnabled = securitySettings.biometricEnabled && biometricAvailable,
                             unlockError = unlockError,
-                            onUnlockWithPassword = onUnlockWithPassword,
+                            onUnlockWithPassword = onUnlockNoteWithPassword,
                             onRequestBiometricUnlock = onRequestBiometricUnlock,
                             onClearError = onClearUnlockError,
                             modifier = Modifier.fillMaxWidth()
@@ -1217,6 +1281,376 @@ fun FloatingClipboardContent(
 }
 
 @Composable
+private fun TxtEditorPanel(
+    themeConfig: ClipboardThemeConfig,
+    language: AppLanguage,
+    localFiles: List<LocalTxtFile>,
+    fileName: String,
+    content: String,
+    isExternal: Boolean,
+    isDirty: Boolean,
+    feedback: String?,
+    copied: Boolean,
+    onNewFile: () -> Unit,
+    onFileNameChange: (String) -> Unit,
+    onContentChange: (String) -> Unit,
+    onSaveFile: () -> Unit,
+    onOpenLocalFile: (String) -> Unit,
+    onDeleteLocalFile: (String) -> Unit,
+    onRequestOpenExternal: () -> Unit,
+    onRequestExportExternal: () -> Unit,
+    onCopyContent: () -> Unit,
+    onDrag: (dx: Float, dy: Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = remember(language) { AppLocalization.strings(language) }
+    val contentColor = contrastContentColor(themeConfig.background)
+    val secondaryColor = contentColor.copy(alpha = 0.72f)
+    val actionContentColor = contrastContentColor(themeConfig.actionSurface)
+    var filesListVisible by remember { mutableStateOf(false) }
+
+    val lineCount = remember(content) { if (content.isEmpty()) 0 else content.count { it == '\n' } + 1 }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(themeConfig.background.copy(alpha = 0.96f))
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SubpanelHeader(
+            title = if (isDirty) "${strings.txtEditorTitle} •" else strings.txtEditorTitle,
+            themeConfig = themeConfig,
+            closeDescription = strings.backToClipboard,
+            onDrag = onDrag,
+            onDismiss = onDismiss
+        )
+
+        // Barra de ações do editor TXT
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(themeConfig.actionSurface)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        filesListVisible = false
+                        onNewFile()
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.NoteAdd,
+                        contentDescription = strings.txtNewFileDesc,
+                        tint = actionContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { filesListVisible = !filesListVisible },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = strings.txtFilesListDesc,
+                        tint = if (filesListVisible) themeConfig.accent else actionContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onSaveFile,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Save,
+                        contentDescription = strings.txtSaveFileDesc,
+                        tint = themeConfig.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onRequestExportExternal,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = strings.txtExportFileDesc,
+                        tint = actionContentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onCopyContent,
+                enabled = content.isNotEmpty(),
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                    contentDescription = strings.txtCopyAllDesc,
+                    tint = when {
+                        copied -> CopiedSuccessGreen
+                        content.isNotEmpty() -> actionContentColor
+                        else -> actionContentColor.copy(alpha = 0.35f)
+                    },
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+
+        if (feedback != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = themeConfig.accent.copy(alpha = 0.22f),
+                border = BorderStroke(1.dp, themeConfig.accent.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = feedback,
+                    color = contentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (filesListVisible) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 170.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = themeConfig.card,
+                border = BorderStroke(1.dp, contentColor.copy(alpha = 0.20f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            filesListVisible = false
+                            onRequestOpenExternal()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, themeConfig.accent.copy(alpha = 0.7f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            tint = themeConfig.accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.txtOpenDeviceAction,
+                            color = contentColor,
+                            fontSize = 11.5f.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (localFiles.isEmpty()) {
+                        Text(
+                            text = strings.txtNoSavedFiles,
+                            color = secondaryColor,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(items = localFiles, key = { it.name }) { file ->
+                                val isActive = !isExternal && file.name == fileName
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isActive) {
+                                                themeConfig.accent.copy(alpha = 0.20f)
+                                            } else {
+                                                themeConfig.background.copy(alpha = 0.55f)
+                                            }
+                                        )
+                                        .clickable {
+                                            filesListVisible = false
+                                            onOpenLocalFile(file.name)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Description,
+                                            contentDescription = null,
+                                            tint = if (isActive) themeConfig.accent else secondaryColor,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = file.name,
+                                            color = contentColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteLocalFile(file.name) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = strings.deleteItemDesc,
+                                            tint = CloseButtonRed.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Nome do arquivo .txt
+        if (isExternal) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(themeConfig.card)
+                    .border(1.dp, themeConfig.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = fileName,
+                    color = contentColor,
+                    fontSize = 12.5f.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = strings.txtExternalBadge,
+                    color = themeConfig.accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        } else {
+            OutlinedTextField(
+                value = fileName,
+                onValueChange = onFileNameChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = strings.txtFileNameLabel,
+                        fontSize = 12.sp,
+                        color = secondaryColor
+                    )
+                },
+                textStyle = TextStyle(
+                    fontSize = 12.5f.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor
+                ),
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = themeConfig.accent,
+                    unfocusedBorderColor = contentColor.copy(alpha = 0.25f),
+                    focusedContainerColor = themeConfig.card,
+                    unfocusedContainerColor = themeConfig.card,
+                    cursorColor = themeConfig.accent
+                )
+            )
+        }
+
+        // Área principal de edição de texto simples
+        OutlinedTextField(
+            value = content,
+            onValueChange = onContentChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            placeholder = {
+                Text(
+                    text = strings.txtContentPlaceholder,
+                    fontSize = 12.sp,
+                    color = secondaryColor
+                )
+            },
+            textStyle = TextStyle(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontFamily = FontFamily.Monospace,
+                color = contentColor
+            ),
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = themeConfig.accent,
+                unfocusedBorderColor = contentColor.copy(alpha = 0.22f),
+                focusedContainerColor = themeConfig.card,
+                unfocusedContainerColor = themeConfig.card,
+                cursorColor = themeConfig.accent
+            )
+        )
+
+        // Rodapé com contagem de linhas e caracteres
+        Text(
+            text = String.format(strings.txtStatsFormat, lineCount, content.length),
+            color = secondaryColor,
+            fontSize = 10.5f.sp,
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun SubpanelHeader(
     title: String,
     themeConfig: ClipboardThemeConfig,
@@ -1265,7 +1699,7 @@ private fun SubpanelHeader(
 }
 
 @Composable
-private fun LockedVaultView(
+private fun LockedNoteUnlockView(
     themeConfig: ClipboardThemeConfig,
     strings: AppStrings,
     biometricEnabled: Boolean,
@@ -1289,13 +1723,13 @@ private fun LockedVaultView(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(themeConfig.accent.copy(alpha = 0.20f)),
             contentAlignment = Alignment.Center
@@ -1304,12 +1738,12 @@ private fun LockedVaultView(
                 imageVector = Icons.Default.Lock,
                 contentDescription = null,
                 tint = themeConfig.accent,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
 
         Text(
-            text = strings.lockedVaultTitle,
+            text = strings.lockedNoteTitle,
             color = contentColor,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
@@ -1317,7 +1751,7 @@ private fun LockedVaultView(
         )
 
         Text(
-            text = strings.lockedVaultSubtitle,
+            text = strings.lockedNoteSubtitle,
             color = secondaryColor,
             fontSize = 11.5f.sp,
             lineHeight = 15.sp,
@@ -1414,8 +1848,8 @@ private fun SecurityPanel(
     language: AppLanguage,
     securitySettings: SecuritySettings,
     biometricAvailable: Boolean,
-    onEnableProtection: (password: String, biometricEnabled: Boolean, lockOnOpen: Boolean) -> Unit,
-    onUpdateSecurityOptions: (biometricEnabled: Boolean, lockOnOpen: Boolean) -> Unit,
+    onEnableProtection: (password: String, biometricEnabled: Boolean) -> Unit,
+    onUpdateBiometricOption: (biometricEnabled: Boolean) -> Unit,
     onDisableProtection: () -> Unit,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onDismiss: () -> Unit
@@ -1436,9 +1870,6 @@ private fun SecurityPanel(
         mutableStateOf(
             if (securitySettings.enabled) securitySettings.biometricEnabled else biometricAvailable
         )
-    }
-    var lockOnOpenChecked by remember(securitySettings.lockOnOpen) {
-        mutableStateOf(securitySettings.lockOnOpen)
     }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -1513,81 +1944,42 @@ private fun SecurityPanel(
                 color = cardColor,
                 border = BorderStroke(1.dp, cardBorderColor)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.securityBiometricLabel,
-                                color = contentColor,
-                                fontSize = 12.5f.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            if (!biometricAvailable) {
-                                Text(
-                                    text = strings.securityBiometricUnavailableHint,
-                                    color = secondaryColor,
-                                    fontSize = 10.5f.sp
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = biometricChecked && biometricAvailable,
-                            enabled = biometricAvailable,
-                            onCheckedChange = { checked ->
-                                biometricChecked = checked
-                                if (securitySettings.enabled) {
-                                    onUpdateSecurityOptions(checked, lockOnOpenChecked)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = contrastContentColor(themeConfig.accent),
-                                checkedTrackColor = themeConfig.accent
-                            )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.securityBiometricLabel,
+                            color = contentColor,
+                            fontSize = 12.5f.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                    }
-
-                    HorizontalDivider(color = cardBorderColor)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        if (!biometricAvailable) {
                             Text(
-                                text = strings.securityLockOnOpenLabel,
-                                color = contentColor,
-                                fontSize = 12.5f.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = strings.securityLockOnOpenHint,
+                                text = strings.securityBiometricUnavailableHint,
                                 color = secondaryColor,
-                                fontSize = 10.5f.sp,
-                                lineHeight = 14.sp
+                                fontSize = 10.5f.sp
                             )
                         }
-                        Switch(
-                            checked = lockOnOpenChecked,
-                            onCheckedChange = { checked ->
-                                lockOnOpenChecked = checked
-                                if (securitySettings.enabled) {
-                                    onUpdateSecurityOptions(biometricChecked, checked)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = contrastContentColor(themeConfig.accent),
-                                checkedTrackColor = themeConfig.accent
-                            )
-                        )
                     }
+                    Switch(
+                        checked = biometricChecked && biometricAvailable,
+                        enabled = biometricAvailable,
+                        onCheckedChange = { checked ->
+                            biometricChecked = checked
+                            if (securitySettings.enabled) {
+                                onUpdateBiometricOption(checked)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = contrastContentColor(themeConfig.accent),
+                            checkedTrackColor = themeConfig.accent
+                        )
+                    )
                 }
             }
 
@@ -1685,7 +2077,7 @@ private fun SecurityPanel(
                                     validationError = strings.securityPasswordMismatch
                                 }
                                 else -> {
-                                    onEnableProtection(password, biometricChecked, lockOnOpenChecked)
+                                    onEnableProtection(password, biometricChecked)
                                     password = ""
                                     confirmPassword = ""
                                     validationError = null
@@ -1755,9 +2147,10 @@ private fun ClipItemCard(
     onDelete: () -> Unit
 ) {
     val baseCardColor = if (item.pinned) themeConfig.pinnedCard else themeConfig.card
+    val isMarkedProtected = item.locked && protectionEnabled
     val borderColor = when {
         isCopied -> CopiedSuccessGreen
-        item.pinned || item.locked -> themeConfig.accent.copy(alpha = 0.75f)
+        item.pinned || isMarkedProtected -> themeConfig.accent.copy(alpha = 0.75f)
         else -> effectiveTextColor.copy(alpha = if (hasTransparency) 0.25f else 0.12f)
     }
 
@@ -1768,7 +2161,7 @@ private fun ClipItemCard(
             .clickable(onClick = onCopy),
         shape = RoundedCornerShape(12.dp),
         color = baseCardColor.copy(alpha = cardAlpha),
-        border = BorderStroke(if (item.pinned || isCopied || item.locked) 1.3.dp else 1.dp, borderColor)
+        border = BorderStroke(if (item.pinned || isCopied || isMarkedProtected) 1.3.dp else 1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
@@ -1875,7 +2268,7 @@ private fun ClipItemCard(
                             )
                         }
                     }
-                    if (item.locked && protectionEnabled && !isCopied) {
+                    if (isMarkedProtected && !isCopied) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -1904,19 +2297,17 @@ private fun ClipItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (protectionEnabled) {
-                        IconButton(
-                            onClick = onToggleLock,
-                            modifier = Modifier.size(26.dp)
-                        ) {
-                            ContrastOutlinedIcon(
-                                imageVector = if (item.locked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                contentDescription = if (item.locked) strings.unprotectItemDesc else strings.protectItemDesc,
-                                tint = if (item.locked) themeConfig.accent else effectiveTextColor.copy(alpha = 0.72f),
-                                outlined = hasTransparency,
-                                iconSize = 14.dp
-                            )
-                        }
+                    IconButton(
+                        onClick = onToggleLock,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        ContrastOutlinedIcon(
+                            imageVector = if (isMarkedProtected) Icons.Default.Lock else Icons.Default.LockOpen,
+                            contentDescription = if (isMarkedProtected) strings.unprotectItemDesc else strings.protectItemDesc,
+                            tint = if (isMarkedProtected) themeConfig.accent else effectiveTextColor.copy(alpha = 0.65f),
+                            outlined = hasTransparency,
+                            iconSize = 14.dp
+                        )
                     }
                     IconButton(
                         onClick = onCopy,
@@ -2524,7 +2915,6 @@ private fun SupportPanel(
                 .padding(horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Card introdutório
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -2569,7 +2959,6 @@ private fun SupportPanel(
                 }
             }
 
-            // Card Pix
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -2663,7 +3052,6 @@ private fun SupportPanel(
                 }
             }
 
-            // Card Mercado Pago
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),

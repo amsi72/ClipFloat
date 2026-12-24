@@ -81,10 +81,23 @@ class FloatingClipboardService : Service(),
     private val isMaximizedState = mutableStateOf(false)
     private val isOverDismissZoneState = mutableStateOf(false)
     private val transparencyState = mutableFloatStateOf(0f)
+
+    // Per-note lock state (app opens freely without authentication)
     private val securitySettingsState = mutableStateOf(SecuritySettings())
     private val biometricAvailableState = mutableStateOf(false)
-    private val isVaultLockedState = mutableStateOf(false)
+    private val unlockedItemIdsState = mutableStateOf<Set<String>>(emptySet())
+    private val pendingUnlockItemIdState = mutableStateOf<String?>(null)
     private val unlockErrorState = mutableStateOf<String?>(null)
+
+    // Integrated simple TXT file editor state
+    private val localTxtFilesState = mutableStateOf<List<LocalTxtFile>>(emptyList())
+    private val txtFileNameState = mutableStateOf("nota.txt")
+    private val txtContentState = mutableStateOf("")
+    private val txtExternalUriState = mutableStateOf<Uri?>(null)
+    private val txtIsDirtyState = mutableStateOf(false)
+    private val txtFeedbackState = mutableStateOf<String?>(null)
+    private val txtCopiedState = mutableStateOf(false)
+
     private val availableUpdateState = mutableStateOf<UpdateInfo?>(null)
     private val checkingUpdateState = mutableStateOf(false)
     private val downloadingUpdateState = mutableStateOf(false)
@@ -100,9 +113,11 @@ class FloatingClipboardService : Service(),
     private var lastSelfCopiedAtMs = 0L
     private var copyFeedbackJob: Job? = null
     private var pixCopyResetJob: Job? = null
+    private var txtCopyResetJob: Job? = null
+    private var txtFeedbackResetJob: Job? = null
     private var bannerResetJob: Job? = null
     private var captureJob: Job? = null
-    private var biometricVisibilityRestoreJob: Job? = null
+    private var overlayVisibilityRestoreJob: Job? = null
 
     private var savedWidth = 0
     private var savedHeight = 0
@@ -140,15 +155,15 @@ class FloatingClipboardService : Service(),
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
 
         itemsState.value = ClipboardRepository.loadItems(this)
+        localTxtFilesState.value = TxtFileRepository.listLocalFiles(this)
         transparencyState.floatValue = ClipboardThemeRepository.loadTransparency(this)
         themeState.value = ClipboardThemeRepository.loadTheme(this)
         autoUpdateEnabledState.value = UpdateChecker.isAutoCheckEnabled(this)
         languageState.value = AppLocalization.loadLanguage(this)
 
-        val sec = SecurityManager.loadSettings(this)
-        securitySettingsState.value = sec
+        securitySettingsState.value = SecurityManager.loadSettings(this)
         biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
-        isVaultLockedState.value = sec.enabled
+        unlockedItemIdsState.value = emptySet()
 
         runCatching {
             clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
@@ -283,8 +298,16 @@ class FloatingClipboardService : Service(),
                     val transparency by transparencyState
                     val securitySettings by securitySettingsState
                     val biometricAvailable by biometricAvailableState
-                    val isVaultLocked by isVaultLockedState
+                    val unlockedItemIds by unlockedItemIdsState
+                    val pendingUnlockItemId by pendingUnlockItemIdState
                     val unlockError by unlockErrorState
+                    val localTxtFiles by localTxtFilesState
+                    val txtFileName by txtFileNameState
+                    val txtContent by txtContentState
+                    val txtExternalUri by txtExternalUriState
+                    val txtIsDirty by txtIsDirtyState
+                    val txtFeedback by txtFeedbackState
+                    val txtCopied by txtCopiedState
                     val availableUpdate by availableUpdateState
                     val checkingUpdate by checkingUpdateState
                     val downloadingUpdate by downloadingUpdateState
@@ -313,11 +336,15 @@ class FloatingClipboardService : Service(),
 
                     LaunchedEffect(Unit) {
                         SecurityManager.authEvents.collect { event ->
-                            biometricVisibilityRestoreJob?.cancel()
+                            overlayVisibilityRestoreJob?.cancel()
                             overlayView?.visibility = View.VISIBLE
                             when (event) {
                                 is BiometricAuthEvent.Success -> {
-                                    isVaultLockedState.value = false
+                                    val targetId = pendingUnlockItemIdState.value
+                                    if (targetId != null) {
+                                        unlockedItemIdsState.value = unlockedItemIdsState.value + targetId
+                                    }
+                                    pendingUnlockItemIdState.value = null
                                     unlockErrorState.value = null
                                 }
                                 is BiometricAuthEvent.Cancelled -> {
@@ -326,6 +353,44 @@ class FloatingClipboardService : Service(),
                                 is BiometricAuthEvent.Error -> {
                                     unlockErrorState.value = event.message
                                 }
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(Unit) {
+                        TxtFileBridge.events.collect { event ->
+                            overlayVisibilityRestoreJob?.cancel()
+                            overlayView?.visibility = View.VISIBLE
+                            val currentStrings = AppLocalization.strings(languageState.value)
+                            when (event) {
+                                is TxtFileBridgeEvent.Opened -> {
+                                    TxtFileRepository.readExternalUri(service, event.uri).fold(
+                                        onSuccess = { doc ->
+                                            txtExternalUriState.value = event.uri
+                                            txtFileNameState.value = doc.displayName
+                                            txtContentState.value = doc.content
+                                            txtIsDirtyState.value = false
+                                            showTxtFeedback(String.format(currentStrings.txtOpenedFormat, doc.displayName))
+                                        },
+                                        onFailure = {
+                                            showTxtFeedback(currentStrings.txtOpenError)
+                                        }
+                                    )
+                                }
+                                is TxtFileBridgeEvent.Created -> {
+                                    TxtFileRepository.writeExternalUri(service, event.uri, txtContentState.value).fold(
+                                        onSuccess = { savedName ->
+                                            txtExternalUriState.value = event.uri
+                                            txtFileNameState.value = savedName
+                                            txtIsDirtyState.value = false
+                                            showTxtFeedback(String.format(currentStrings.txtSavedFormat, savedName))
+                                        },
+                                        onFailure = {
+                                            showTxtFeedback(currentStrings.txtSaveError)
+                                        }
+                                    )
+                                }
+                                is TxtFileBridgeEvent.Cancelled -> Unit
                             }
                         }
                     }
@@ -377,8 +442,16 @@ class FloatingClipboardService : Service(),
                         statusBanner = statusBanner,
                         securitySettings = securitySettings,
                         biometricAvailable = biometricAvailable,
-                        isVaultLocked = isVaultLocked,
+                        unlockedItemIds = unlockedItemIds,
+                        pendingUnlockItemId = pendingUnlockItemId,
                         unlockError = unlockError,
+                        localTxtFiles = localTxtFiles,
+                        txtFileName = txtFileName,
+                        txtContent = txtContent,
+                        txtIsExternal = txtExternalUri != null,
+                        txtIsDirty = txtIsDirty,
+                        txtFeedback = txtFeedback,
+                        txtCopied = txtCopied,
                         onCopyItem = ::copyItemToClipboard,
                         onCopyPixKey = ::copyPixKey,
                         onOpenMercadoPago = ::openMercadoPagoLink,
@@ -399,12 +472,23 @@ class FloatingClipboardService : Service(),
                             captureClipboardWithTemporaryFocus(showEmptyFeedback = true)
                         },
                         onEnableProtection = ::enableProtection,
-                        onUpdateSecurityOptions = ::updateSecurityOptions,
+                        onUpdateBiometricOption = ::updateBiometricOption,
                         onDisableProtection = ::disableProtection,
-                        onUnlockWithPassword = ::unlockWithPassword,
+                        onRequestNoteUnlock = ::requestNoteUnlock,
+                        onDismissNoteUnlock = ::dismissNoteUnlock,
+                        onUnlockNoteWithPassword = ::unlockNoteWithPassword,
                         onRequestBiometricUnlock = ::requestBiometricUnlock,
-                        onLockVaultNow = ::lockVaultNow,
+                        onRelockRevealedNotes = ::relockRevealedNotes,
                         onClearUnlockError = { unlockErrorState.value = null },
+                        onNewTxtFile = ::newTxtFile,
+                        onTxtFileNameChange = ::updateTxtFileName,
+                        onTxtContentChange = ::updateTxtContent,
+                        onSaveTxtFile = ::saveTxtFile,
+                        onOpenLocalTxtFile = ::openLocalTxtFile,
+                        onDeleteLocalTxtFile = ::deleteLocalTxtFile,
+                        onRequestOpenExternalTxt = ::requestOpenExternalTxt,
+                        onRequestExportExternalTxt = ::requestExportExternalTxt,
+                        onCopyTxtContent = ::copyTxtContent,
                         onTextInputActiveChange = ::setTextInputActive,
                         onDrag = ::moveBy,
                         onBubbleDragStart = ::onBubbleDragStart,
@@ -550,25 +634,22 @@ class FloatingClipboardService : Service(),
         captureClipboardWithTemporaryFocus(showEmptyFeedback = false)
     }
 
-    private fun enableProtection(password: String, biometricEnabled: Boolean, lockOnOpen: Boolean) {
+    private fun enableProtection(password: String, biometricEnabled: Boolean) {
         val updated = SecurityManager.enableWithPassword(
             context = this,
             password = password,
-            biometricEnabled = biometricEnabled,
-            lockOnOpen = lockOnOpen
+            biometricEnabled = biometricEnabled
         )
         securitySettingsState.value = updated
         biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
-        isVaultLockedState.value = false
         unlockErrorState.value = null
         showTransientBanner(AppLocalization.strings(languageState.value).securitySavedFeedback)
     }
 
-    private fun updateSecurityOptions(biometricEnabled: Boolean, lockOnOpen: Boolean) {
-        val updated = SecurityManager.updateOptions(
+    private fun updateBiometricOption(biometricEnabled: Boolean) {
+        val updated = SecurityManager.updateBiometricOption(
             context = this,
-            biometricEnabled = biometricEnabled,
-            lockOnOpen = lockOnOpen
+            biometricEnabled = biometricEnabled
         )
         securitySettingsState.value = updated
         biometricAvailableState.value = SecurityManager.isBiometricAvailable(this)
@@ -577,14 +658,27 @@ class FloatingClipboardService : Service(),
     private fun disableProtection() {
         val updated = SecurityManager.disableProtection(this)
         securitySettingsState.value = updated
-        isVaultLockedState.value = false
+        unlockedItemIdsState.value = emptySet()
+        pendingUnlockItemIdState.value = null
         unlockErrorState.value = null
         showTransientBanner(AppLocalization.strings(languageState.value).securityDisabledFeedback)
     }
 
-    private fun unlockWithPassword(candidate: String) {
+    private fun requestNoteUnlock(itemId: String) {
+        pendingUnlockItemIdState.value = itemId
+        unlockErrorState.value = null
+    }
+
+    private fun dismissNoteUnlock() {
+        pendingUnlockItemIdState.value = null
+        unlockErrorState.value = null
+    }
+
+    private fun unlockNoteWithPassword(candidate: String) {
+        val targetId = pendingUnlockItemIdState.value ?: return
         if (SecurityManager.verifyPassword(this, candidate)) {
-            isVaultLockedState.value = false
+            unlockedItemIdsState.value = unlockedItemIdsState.value + targetId
+            pendingUnlockItemIdState.value = null
             unlockErrorState.value = null
         } else {
             unlockErrorState.value = AppLocalization.strings(languageState.value).wrongPasswordError
@@ -593,35 +687,176 @@ class FloatingClipboardService : Service(),
 
     private fun requestBiometricUnlock() {
         if (!securitySettingsState.value.biometricEnabled) return
+        if (pendingUnlockItemIdState.value == null) return
         if (!SecurityManager.isBiometricAvailable(this)) {
             biometricAvailableState.value = false
             unlockErrorState.value = AppLocalization.strings(languageState.value).biometricUnavailable
             return
         }
         unlockErrorState.value = null
-        setTextInputActive(false)
-        overlayView?.visibility = View.INVISIBLE
-        biometricVisibilityRestoreJob?.cancel()
-        biometricVisibilityRestoreJob = serviceScope.launch {
-            delay(20_000L)
-            overlayView?.visibility = View.VISIBLE
-        }
+        hideOverlayTemporarilyForBridge(timeoutMs = 20_000L)
         val intent = Intent(this, BiometricAuthActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         runCatching {
             startActivity(intent)
         }.onFailure {
-            biometricVisibilityRestoreJob?.cancel()
-            overlayView?.visibility = View.VISIBLE
+            restoreOverlayAfterBridge()
             unlockErrorState.value = AppLocalization.strings(languageState.value).biometricAuthFailed
         }
     }
 
-    private fun lockVaultNow() {
-        if (!securitySettingsState.value.enabled) return
-        isVaultLockedState.value = true
+    private fun relockRevealedNotes() {
+        unlockedItemIdsState.value = emptySet()
+        pendingUnlockItemIdState.value = null
         unlockErrorState.value = null
+    }
+
+    private fun newTxtFile() {
+        txtExternalUriState.value = null
+        txtFileNameState.value = "nota.txt"
+        txtContentState.value = ""
+        txtIsDirtyState.value = false
+        txtFeedbackState.value = null
+    }
+
+    private fun updateTxtFileName(name: String) {
+        txtFileNameState.value = name
+        txtIsDirtyState.value = true
+    }
+
+    private fun updateTxtContent(content: String) {
+        txtContentState.value = content
+        txtIsDirtyState.value = true
+    }
+
+    private fun saveTxtFile() {
+        val currentStrings = AppLocalization.strings(languageState.value)
+        val externalUri = txtExternalUriState.value
+        if (externalUri != null) {
+            TxtFileRepository.writeExternalUri(this, externalUri, txtContentState.value).fold(
+                onSuccess = { savedName ->
+                    txtFileNameState.value = savedName
+                    txtIsDirtyState.value = false
+                    showTxtFeedback(String.format(currentStrings.txtSavedFormat, savedName))
+                },
+                onFailure = {
+                    showTxtFeedback(currentStrings.txtSaveError)
+                }
+            )
+        } else {
+            TxtFileRepository.saveLocalFile(this, txtFileNameState.value, txtContentState.value).fold(
+                onSuccess = { saved ->
+                    txtFileNameState.value = saved.name
+                    txtIsDirtyState.value = false
+                    localTxtFilesState.value = TxtFileRepository.listLocalFiles(this)
+                    showTxtFeedback(String.format(currentStrings.txtSavedFormat, saved.name))
+                },
+                onFailure = {
+                    showTxtFeedback(currentStrings.txtSaveError)
+                }
+            )
+        }
+    }
+
+    private fun openLocalTxtFile(fileName: String) {
+        val currentStrings = AppLocalization.strings(languageState.value)
+        TxtFileRepository.readLocalFile(this, fileName).fold(
+            onSuccess = { content ->
+                txtExternalUriState.value = null
+                txtFileNameState.value = fileName
+                txtContentState.value = content
+                txtIsDirtyState.value = false
+                showTxtFeedback(String.format(currentStrings.txtOpenedFormat, fileName))
+            },
+            onFailure = {
+                showTxtFeedback(currentStrings.txtOpenError)
+            }
+        )
+    }
+
+    private fun deleteLocalTxtFile(fileName: String) {
+        val currentStrings = AppLocalization.strings(languageState.value)
+        if (TxtFileRepository.deleteLocalFile(this, fileName)) {
+            localTxtFilesState.value = TxtFileRepository.listLocalFiles(this)
+            if (txtExternalUriState.value == null && txtFileNameState.value == fileName) {
+                newTxtFile()
+            }
+            showTxtFeedback(String.format(currentStrings.txtDeletedFormat, fileName))
+        }
+    }
+
+    private fun requestOpenExternalTxt() {
+        hideOverlayTemporarilyForBridge(timeoutMs = 60_000L)
+        val intent = Intent(this, TxtFileBridgeActivity::class.java).apply {
+            action = TxtFileBridgeActivity.ACTION_OPEN_TXT
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            restoreOverlayAfterBridge()
+            showTxtFeedback(AppLocalization.strings(languageState.value).txtOpenError)
+        }
+    }
+
+    private fun requestExportExternalTxt() {
+        hideOverlayTemporarilyForBridge(timeoutMs = 60_000L)
+        val intent = Intent(this, TxtFileBridgeActivity::class.java).apply {
+            action = TxtFileBridgeActivity.ACTION_CREATE_TXT
+            putExtra(TxtFileBridgeActivity.EXTRA_SUGGESTED_NAME, txtFileNameState.value)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            restoreOverlayAfterBridge()
+            showTxtFeedback(AppLocalization.strings(languageState.value).txtSaveError)
+        }
+    }
+
+    private fun copyTxtContent() {
+        val text = txtContentState.value
+        if (text.isEmpty()) return
+        lastSelfCopiedText = text
+        lastSelfCopiedAtMs = System.currentTimeMillis()
+        val ok = runCatching {
+            clipboardManager.setPrimaryClip(ClipData.newPlainText("ClipFloat TXT", text))
+        }.isSuccess
+        if (ok) {
+            txtCopiedState.value = true
+            txtCopyResetJob?.cancel()
+            txtCopyResetJob = serviceScope.launch {
+                delay(1500L)
+                txtCopiedState.value = false
+            }
+        }
+    }
+
+    private fun showTxtFeedback(message: String) {
+        txtFeedbackState.value = message
+        txtFeedbackResetJob?.cancel()
+        txtFeedbackResetJob = serviceScope.launch {
+            delay(2200L)
+            if (txtFeedbackState.value == message) {
+                txtFeedbackState.value = null
+            }
+        }
+    }
+
+    private fun hideOverlayTemporarilyForBridge(timeoutMs: Long) {
+        setTextInputActive(false)
+        overlayView?.visibility = View.INVISIBLE
+        overlayVisibilityRestoreJob?.cancel()
+        overlayVisibilityRestoreJob = serviceScope.launch {
+            delay(timeoutMs)
+            overlayView?.visibility = View.VISIBLE
+        }
+    }
+
+    private fun restoreOverlayAfterBridge() {
+        overlayVisibilityRestoreJob?.cancel()
+        overlayView?.visibility = View.VISIBLE
     }
 
     private fun setTextInputActive(active: Boolean) {
@@ -726,6 +961,9 @@ class FloatingClipboardService : Service(),
             locked = locked
         )
         itemsState.value = updated
+        if (locked) {
+            unlockedItemIdsState.value = unlockedItemIdsState.value - id
+        }
         ClipboardRepository.saveItems(this, updated)
     }
 
@@ -736,27 +974,35 @@ class FloatingClipboardService : Service(),
     }
 
     private fun toggleItemLock(id: String) {
+        val target = itemsState.value.firstOrNull { it.id == id } ?: return
         val updated = ClipboardRepository.toggleLock(itemsState.value, id)
         itemsState.value = updated
+        if (!target.locked) {
+            unlockedItemIdsState.value = unlockedItemIdsState.value - id
+        } else {
+            unlockedItemIdsState.value = unlockedItemIdsState.value - id
+        }
         ClipboardRepository.saveItems(this, updated)
     }
 
     private fun deleteItem(id: String) {
         val updated = ClipboardRepository.deleteItem(itemsState.value, id)
         itemsState.value = updated
+        unlockedItemIdsState.value = unlockedItemIdsState.value - id
         ClipboardRepository.saveItems(this, updated)
     }
 
     private fun clearUnpinnedItems() {
         val updated = ClipboardRepository.clearUnpinned(itemsState.value)
         itemsState.value = updated
+        val remainingIds = updated.map { it.id }.toSet()
+        unlockedItemIdsState.value = unlockedItemIdsState.value.intersect(remainingIds)
         ClipboardRepository.saveItems(this, updated)
     }
 
     private fun copyItemToClipboard(item: ClipItem) {
-        if (securitySettingsState.value.enabled && isVaultLockedState.value &&
-            (securitySettingsState.value.lockOnOpen || item.locked)
-        ) {
+        if (securitySettingsState.value.enabled && item.locked && item.id !in unlockedItemIdsState.value) {
+            requestNoteUnlock(item.id)
             return
         }
         lastSelfCopiedText = item.text
@@ -998,10 +1244,10 @@ class FloatingClipboardService : Service(),
         val view = overlayView ?: return
         if (!::windowParams.isInitialized) return
         setTextInputActive(false)
-        if (securitySettingsState.value.enabled) {
-            isVaultLockedState.value = true
-            unlockErrorState.value = null
-        }
+        // Re-lock only individually revealed protected notes; app itself opens freely
+        unlockedItemIdsState.value = emptySet()
+        pendingUnlockItemIdState.value = null
+        unlockErrorState.value = null
         savedWidth = windowParams.width
         savedHeight = windowParams.height
         minimizedState.value = true
